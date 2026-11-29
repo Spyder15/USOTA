@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: usota_dev
+      POSTGRES_USER: usota_dev
+      POSTGRES_PASSWORD: usota_dev_only
+    ports:
+      - "5432:5432"
+    volumes:
+      - usota-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U usota_dev -d usota_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  usota-postgres:
