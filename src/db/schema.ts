@@ -147,6 +147,7 @@ export const users = pgTable(
     name: text("name").notNull(),
     email: text("email").notNull().unique(),
     emailVerified: boolean("emailVerified").notNull().default(false),
+    twoFactorEnabled: boolean("twoFactorEnabled").notNull().default(false),
     image: text("image"),
     role: text("role").notNull().default("user"),
     referralCode: text("referral_code").notNull().unique(),
@@ -182,6 +183,7 @@ export const sessions = pgTable(
     id: text("id").primaryKey(),
     expiresAt: timestamp("expiresAt", { withTimezone: true }).notNull(),
     token: text("token").notNull().unique(),
+    mfaVerified: boolean("mfa_verified").notNull().default(false),
     createdAt: timestamp("createdAt", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -252,6 +254,20 @@ export const rateLimit = pgTable("rateLimit", {
   count: integer("count").notNull(),
   lastRequest: bigint("lastRequest", { mode: "number" }).notNull(),
 });
+
+export const twoFactor = pgTable(
+  "twoFactor",
+  {
+    id: text("id").primaryKey(),
+    secret: text("secret").notNull(),
+    backupCodes: text("backupCodes").notNull(),
+    userId: text("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+    verified: boolean("verified").notNull().default(false),
+    failedVerificationCount: integer("failedVerificationCount").notNull().default(0),
+    lockedUntil: timestamp("lockedUntil", { withTimezone: true }),
+  },
+  (table) => [uniqueIndex("two_factor_user_id_unique").on(table.userId)],
+);
 
 export const kycSubmissions = pgTable(
   "kyc_submissions",
@@ -961,6 +977,7 @@ export const schema = {
   account: accounts,
   verification: verifications,
   rateLimit,
+  twoFactor,
   kycSubmissions,
   kycDocuments,
   depositRecords,

@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { auditLogs, kycDocuments, kycSubmissions } from "@/db/schema";
 import { getAuth } from "@/lib/auth";
+import { consumeActionLimit } from "@/lib/action-rate-limit";
 import { writeKycDocument, removeKycDocument } from "@/server/kyc-storage";
 
 export const runtime = "nodejs";
@@ -90,6 +91,10 @@ export async function POST(request: Request) {
   if (!session || session.user.accountStatus !== "ACTIVE") {
     return jsonError("Authentication is required.", 401);
   }
+  const db = getDb();
+  if (!(await consumeActionLimit((query) => db.execute(query), session.user.id, "client"))) {
+    return jsonError("Too many requests.", 429);
+  }
 
   const body = await readLimitedBody(request);
   if (!body) {
@@ -134,7 +139,6 @@ export async function POST(request: Request) {
     return jsonError("The document content does not match its declared file type.", 400);
   }
 
-  const db = getDb();
   const submission = await db
     .select({ id: kycSubmissions.id })
     .from(kycSubmissions)

@@ -8,11 +8,13 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import {
   auditLogs,
+  sessions,
   serviceRequestEvents,
   serviceRequests,
   users,
 } from "@/db/schema";
 import { requireAdmin, requireOperationsUser } from "@/lib/access";
+import { enforceActionRateLimit } from "@/lib/enforce-action-rate-limit";
 import { isAdminRole } from "@/lib/authorization";
 import {
   canTransitionServiceRequest,
@@ -26,6 +28,7 @@ function formString(data: FormData, key: string) {
 
 export async function updateServiceRequestAction(formData: FormData) {
   const actor = await requireOperationsUser();
+  await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = serviceRequestUpdateSchema.safeParse({
     requestId: formString(formData, "requestId"),
     status: formString(formData, "status"),
@@ -162,6 +165,7 @@ export async function updateServiceRequestAction(formData: FormData) {
 
 export async function addInternalNoteAction(formData: FormData) {
   const actor = await requireOperationsUser();
+  await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = z
     .object({
       requestId: z.string().uuid(),
@@ -205,6 +209,7 @@ export async function addInternalNoteAction(formData: FormData) {
 
 export async function setOperationsRoleAction(formData: FormData) {
   const actor = await requireAdmin();
+  await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = z
     .object({
       userId: z.string().min(1).max(128),
@@ -242,6 +247,7 @@ export async function setOperationsRoleAction(formData: FormData) {
       .update(users)
       .set({ role: parsed.data.role, updatedAt: new Date() })
       .where(eq(users.id, parsed.data.userId));
+    await tx.delete(sessions).where(eq(sessions.userId, parsed.data.userId));
     await tx.insert(auditLogs).values({
       id: randomUUID(),
       actorUserId: actor.user.id,

@@ -13,6 +13,7 @@ import {
   users,
 } from "@/db/schema";
 import { requireUser } from "@/lib/access";
+import { enforceActionRateLimit } from "@/lib/enforce-action-rate-limit";
 import { encryptPii, getPiiEncryptionKey } from "@/lib/pii";
 import {
   canTransitionServiceRequest,
@@ -42,6 +43,7 @@ function parseLegs(value: string) {
 
 export async function createTravelRequestAction(formData: FormData) {
   const session = await requireUser();
+  await enforceActionRateLimit(session.user.id, "client");
   const serviceModule = getServiceModule("travel");
   if (!serviceModule || serviceModule.status !== "ACTIVE") {
     redirect("/client/requests/new?error=module-disabled");
@@ -103,6 +105,7 @@ export async function createTravelRequestAction(formData: FormData) {
 
 export async function addClientRequestMessageAction(formData: FormData) {
   const session = await requireUser();
+  await enforceActionRateLimit(session.user.id, "client");
   const parsed = z
     .object({
       requestId: z.string().uuid(),
@@ -152,6 +155,7 @@ export async function addClientRequestMessageAction(formData: FormData) {
 
 export async function cancelClientRequestAction(formData: FormData) {
   const session = await requireUser();
+  await enforceActionRateLimit(session.user.id, "client");
   const requestId = z.string().uuid().safeParse(formString(formData, "requestId"));
   if (!requestId.success) redirect("/client/requests?error=invalid");
 
@@ -204,6 +208,7 @@ export async function cancelClientRequestAction(formData: FormData) {
 
 export async function updateClientProfileAction(formData: FormData) {
   const session = await requireUser();
+  await enforceActionRateLimit(session.user.id, "client");
   const parsed = z
     .object({
       name: z.string().trim().min(2).max(120),

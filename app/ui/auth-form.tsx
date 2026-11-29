@@ -15,6 +15,8 @@ export function AuthForm({
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [challenge, setChallenge] = useState(false);
+  const [recovery, setRecovery] = useState(false);
   const isRegister = mode === "register";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -28,13 +30,17 @@ export function AuthForm({
 
     try {
       const response = await fetch(
-        isRegister ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email",
+        challenge
+          ? `/api/auth/two-factor/${recovery ? "verify-backup-code" : "verify-totp"}`
+          : isRegister ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email",
         {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(
-            isRegister
+            challenge
+              ? { code: String(formData.get("code") ?? "").trim() }
+              : isRegister
               ? {
                   name: String(formData.get("name") ?? "").trim(),
                   email,
@@ -48,10 +54,21 @@ export function AuthForm({
       if (!response.ok) {
         setPending(false);
         setMessage(
-          isRegister
+          challenge
+            ? "The code could not be verified. Check it or sign in again."
+            : isRegister
             ? "We could not create your account. Check the details and try again."
             : "Email or password is incorrect.",
         );
+        return;
+      }
+      const payload: unknown = await response.json();
+      if (
+        typeof payload === "object" && payload !== null &&
+        "twoFactorRedirect" in payload && payload.twoFactorRedirect === true
+      ) {
+        setPending(false);
+        setChallenge(true);
         return;
       }
     } catch {
@@ -88,7 +105,7 @@ export function AuthForm({
 
   return (
     <form className="portal-form" onSubmit={submit}>
-      {isRegister && (
+      {!challenge && isRegister && (
         <label>
           Full name
           <input
@@ -100,7 +117,7 @@ export function AuthForm({
           />
         </label>
       )}
-      {isRegister && (
+      {!challenge && isRegister && (
         <label>
           Contact number
           <input
@@ -114,7 +131,7 @@ export function AuthForm({
           <span className="field-note">Use international format, including country code.</span>
         </label>
       )}
-      <label>
+      {!challenge && <label>
         Email address
         <input
           autoComplete="email"
@@ -123,8 +140,8 @@ export function AuthForm({
           required
           type="email"
         />
-      </label>
-      <label>
+      </label>}
+      {!challenge && <label>
         Password
         <input
           autoComplete={isRegister ? "new-password" : "current-password"}
@@ -137,14 +154,30 @@ export function AuthForm({
         {isRegister && (
           <span className="field-note">Use at least 12 characters.</span>
         )}
-      </label>
+      </label>}
+      {challenge && (
+        <>
+          <label>
+            {recovery ? "Recovery code" : "Authenticator code"}
+            <input name="code" autoComplete="one-time-code" required />
+          </label>
+          <label>
+            <input
+              checked={recovery}
+              onChange={(event) => setRecovery(event.target.checked)}
+              type="checkbox"
+            />
+            Use a one-time recovery code
+          </label>
+        </>
+      )}
       {message && (
         <p aria-live="polite" className="form-message form-error">
           {message}
         </p>
       )}
       <button className="button button-primary portal-submit" disabled={pending}>
-        {pending ? "Please wait…" : isRegister ? "Create account" : "Sign in"}
+        {pending ? "Please wait…" : challenge ? "Verify code" : isRegister ? "Create account" : "Sign in"}
       </button>
       <p aria-live="polite" className="form-message form-success">
         {pending ? "Securely checking your account…" : ""}

@@ -13,6 +13,7 @@ import {
   withdrawalRecords,
 } from "@/db/schema";
 import { requireAdmin, requireUser } from "@/lib/access";
+import { enforceActionRateLimit } from "@/lib/enforce-action-rate-limit";
 import {
   canManageAccount,
   canReviewDeposit,
@@ -47,6 +48,7 @@ function value(formData: FormData, key: string): string {
 
 export async function setUserAccountStatus(formData: FormData) {
   const actor = await requireAdmin();
+  await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = userStatusInput.safeParse({
     userId: value(formData, "userId"),
     status: value(formData, "status"),
@@ -85,6 +87,7 @@ export async function setUserAccountStatus(formData: FormData) {
 
 export async function submitKycRequest() {
   const session = await requireUser();
+  await enforceActionRateLimit(session.user.id, "client");
   if (session.user.kycStatus === "APPROVED") {
     redirect("/dashboard/kyc?error=already-approved");
   }
@@ -124,6 +127,7 @@ export async function submitKycRequest() {
 
 export async function reviewKycSubmission(formData: FormData) {
   const actor = await requireAdmin();
+  await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = kycReviewInput.safeParse({
     submissionId: value(formData, "submissionId"),
     status: value(formData, "status"),
@@ -184,6 +188,7 @@ export async function reviewKycSubmission(formData: FormData) {
 
 export async function reviewDepositRecord(formData: FormData) {
   const actor = await requireAdmin();
+  await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = depositReviewInput.safeParse({
     recordId: value(formData, "recordId"),
     status: value(formData, "status"),
@@ -233,6 +238,7 @@ export async function reviewDepositRecord(formData: FormData) {
 
 export async function reviewWithdrawalRecord(formData: FormData) {
   const actor = await requireAdmin();
+  await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = withdrawalReviewInput.safeParse({
     recordId: value(formData, "recordId"),
     status: value(formData, "status"),

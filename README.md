@@ -12,8 +12,8 @@ First Flight Fare is a TypeScript BPO operations platform, starting with travel-
 | Flight enquiry | Accessible one-way, return and multi-city request form, route/date/passenger/cabin validation, private request reference | Live inventory, fare comparison, booking, ticket, PNR, payments |
 | Client portal | Account/profile, private service request list/detail, client-visible updates, additional-information messages, early request cancellation | Attachments, external email/SMS notifications, online booking management |
 | Operations portal | Request queue, client account search/history, status changes, assignments, client-facing updates/outcomes, internal notes, audit history, basic status counts | Automated SLA, workforce scheduling, outbound notifications, exports |
-| Access control | Better Auth sessions; client ownership checks; server-only admin and operations role checks; administrator-managed operations role | Admin MFA, email verification, password recovery |
-| Data protection | Encrypted contact number, append-only request event history, transactional/audited administrative changes, existing security headers | Final privacy jurisdiction, retention/deletion schedule, production support contact unless configured |
+| Access control | Better Auth sessions, privileged authenticator MFA with one-time recovery codes, client ownership and server-side role checks | Approved lost-factor recovery, email verification and password recovery delivery |
+| Data protection | Encrypted contact number, append-only request events, audited administrative changes, nonce-based CSP and database-backed action limits | Approved privacy/retention/deletion rules, durable backup destination and production support contact |
 | Module system | Travel active; Medical Billing and Legal/Audit Process Outsourcing disabled; Logistics marked coming soon | Future modules do not accept requests or process data |
 
 Existing authentication, audit, financial-history, ledger and deposit-simulation infrastructure is retained in the repository and database. The old `/dashboard/*` and `/admin/*` product routes now redirect to the client and operations portals; financial records are not imported, rewritten or shown in the new travel product.
@@ -103,12 +103,22 @@ Documents are not accepted by travel requests. Do not collect passport, payment-
 - `admin`: operations access plus administrator-only assignment and audited operations-role management.
 
 Registration cannot choose a role. `requireUser`, `requireOperationsUser`, and `requireAdmin` enforce permissions on the server. Hiding a link is not treated as authorization.
+Both staff roles must enroll an authenticator and verify each privileged session; save the
+one-time recovery codes during enrollment. Enrollment initially uses the account password,
+so existing staff must be independently verified through an owner-approved controlled
+rollout. Lost-code recovery is not available until an identity-verification procedure is
+approved. Role changes revoke the affected account's sessions.
 
 ## Migrations and recovery
 
 Migration `0008_perpetual_invaders.sql` is additive to the existing database: it adds service-request status/visibility enums, request and immutable event-history tables, operations role authorization, and state/history guards. It does not delete or rewrite historical financial data.
 
 **Deployment status (2026-11-29):** migration `0008` has been applied to local PostgreSQL and production Neon PostgreSQL. Before the production migration, a PostgreSQL 18 custom-format backup was created and verified with `pg_restore --list`; it is retained outside the repository in operator session storage. The production database and deployment are on migration `0008`.
+
+The new additive MFA migration `0009_high_mandrill.sql` has only been applied to isolated
+local test databases, not production. A synthetic PostgreSQL backup was restored and
+verified locally; an approved durable production backup destination and a production
+restore drill are still outstanding.
 
 Before deploying a schema migration, take a database backup and verify the target environment. For managed production PostgreSQL, use the provider’s supported backup/snapshot and an approved maintenance window. For local PostgreSQL, a standard backup can be created with:
 
@@ -148,9 +158,18 @@ npx vercel whoami
 npx vercel deploy --prod --yes
 ```
 
-Verify the production URL, protected routes, Vercel deployment status, logs and approved feature gates after deployment. These audit/UX changes require no new database migration; do **not** run a production migration automatically. For a future migration, follow `docs/service-request-recovery.md`, including a verified backup and an isolated restore drill, and obtain separate production approval.
+Do not run these commands or a production migration without separate explicit approval.
+The pending MFA changes require migration `0009` and controlled staff enrollment. Follow
+`docs/service-request-recovery.md` for staging, backup/restore verification, production
+migration review, smoke tests and rollback. Verify the production URL, protected routes,
+deployment status, sanitized logs and approved feature gates after deployment.
 
-Outstanding launch-readiness work includes MFA, email verification/recovery, a Content Security Policy, service-action abuse limits, an approved privacy/retention and account-deletion design, monitoring, and a durable encrypted backup with a tested restore. Itinerary details currently pass through URL query strings and should not include sensitive identity data. See `docs/security-checklist.md`.
+Outstanding launch-readiness work includes controlled MFA rollout and lost-factor recovery,
+email verification/recovery delivery, trusted proxy configuration, an approved
+privacy/retention and account-deletion design, monitoring, and an approved durable
+encrypted production backup with a tested restore. Itinerary details currently pass
+through URL query strings and should not include sensitive identity data. See
+`docs/security-checklist.md` and `docs/data-inventory.md`.
 
 No live flight provider, GDS, reservation system, notification service, file storage, or payment processor is configured. A provider integration requires provider selection and contract/access credentials, endpoint and environment configuration, passenger-data scope, price/availability freshness rules, quote expiry, booking authorization, payment architecture, failure/retry handling, and end-to-end reconciliation. Until those decisions and tests exist, the application must continue to label the flow as an enquiry.
 

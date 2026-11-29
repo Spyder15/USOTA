@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { auditLogs, kycDocuments, kycSubmissions } from "@/db/schema";
 import { getCurrentSession } from "@/lib/access";
+import { consumeActionLimit } from "@/lib/action-rate-limit";
 import { isAdminRole } from "@/lib/authorization";
 import { readKycDocument } from "@/server/kyc-storage";
 
@@ -24,9 +25,16 @@ export async function GET(
   if (session.user.accountStatus !== "ACTIVE") {
     return NextResponse.json({ error: "Active administrator access required." }, { status: 403 });
   }
+  if (!session.user.twoFactorEnabled || !session.session.mfaVerified) {
+    return NextResponse.json({ error: "Multi-factor authentication required." }, { status: 403 });
+  }
+  const db = getDb();
+  if (!(await consumeActionLimit((query) => db.execute(query), session.user.id, "operations"))) {
+    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+  }
 
   const { id } = await params;
-  const rows = await getDb()
+  const rows = await db
     .select({
       id: kycDocuments.id,
       storageKey: kycDocuments.storageKey,
@@ -43,7 +51,7 @@ export async function GET(
   }
 
   const content = await readKycDocument(document.storageKey);
-  await getDb().insert(auditLogs).values({
+  await db.insert(auditLogs).values({
     id: randomUUID(),
     actorUserId: session.user.id,
     action: "KYC_DOCUMENT_ACCESSED",

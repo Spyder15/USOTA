@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { drizzleAdapter, type DB } from "@better-auth/drizzle-adapter";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
+import { twoFactor } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { schema, users } from "@/db/schema";
@@ -144,7 +145,16 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
     session: {
       expiresIn: 60 * 60 * 24 * 7,
       updateAge: 60 * 60 * 12,
+      additionalFields: {
+        mfaVerified: {
+          type: "boolean",
+          required: false,
+          defaultValue: false,
+          input: false,
+        },
+      },
     },
+    plugins: [twoFactor({ issuer: "First Flight Fare" })],
     rateLimit: {
       enabled: true,
       window: 60,
@@ -155,12 +165,14 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
             customRules: {
               "/sign-in/email": { window: 60, max: 1000 },
               "/sign-up/email": { window: 60, max: 1000 },
+              "/two-factor/*": { window: 60, max: 1000 },
             },
           }
         : {}),
     },
     advanced: {
       useSecureCookies: process.env.NODE_ENV === "production",
+      ipAddress: { ipAddressHeaders: [] },
     },
   });
 }

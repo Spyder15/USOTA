@@ -24,6 +24,8 @@ export async function requireAdmin() {
   if (!isAdminRole(session.user.role)) {
     redirect("/forbidden");
   }
+  if (!session.user.twoFactorEnabled) redirect("/mfa/setup");
+  if (!session.session.mfaVerified) redirect("/mfa/verify");
   return session;
 }
 
@@ -32,5 +34,7 @@ export async function requireOperationsUser() {
   if (!isOperationsRole(session.user.role)) {
     redirect("/forbidden");
   }
+  if (!session.user.twoFactorEnabled) redirect("/mfa/setup");
+  if (!session.session.mfaVerified) redirect("/mfa/verify");
   return session;
 }

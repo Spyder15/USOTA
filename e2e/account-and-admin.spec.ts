@@ -1,6 +1,44 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { Pool } from "pg";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+function totp(secret: string) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const character of secret) {
+    const value = alphabet.indexOf(character);
+    if (value < 0) throw new Error("Invalid authenticator secret");
+    bits += value.toString(2).padStart(5, "0");
+  }
+  const bytes = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const hash = createHmac("sha1", bytes).update(counter).digest();
+  const offset = hash[hash.length - 1] & 15;
+  return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+async function enrollStaff(page: Page, email: string, password: string) {
+  await expect(page).toHaveURL(/\/mfa\/setup$/);
+  await page.getByLabel("Current password").fill(password);
+  await page.getByRole("button", { name: "Begin setup" }).click();
+  const secret = (await page.locator("code").first().textContent()) ?? "";
+  const recoveryCode = (await page.locator("li code").first().textContent()) ?? "";
+  expect(secret).toBeTruthy();
+  expect(recoveryCode).toBeTruthy();
+  await page.getByLabel("Authenticator code").fill(totp(secret));
+  await page.getByRole("button", { name: "Verify and sign in again" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const pendingSession = await page.context().request.get("/api/auth/get-session");
+  expect(await pendingSession.json()).toBeNull();
+  await page.getByLabel("Authenticator code").fill(totp(secret));
+  await page.getByRole("button", { name: "Verify code" }).click();
+  await expect(page).toHaveURL(/\/operations$/);
+  return { secret, recoveryCode };
+}
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -53,6 +91,8 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
   const otherClient = await otherClientContext.newPage();
   const adminContext = await browser.newContext();
   const adminPage = await adminContext.newPage();
+  const staleContext = await browser.newContext();
+  const stalePage = await staleContext.newPage();
   let requestId = "";
   let reference = "";
 
@@ -122,10 +162,56 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await otherClient.getByRole("button", { name: "Add to request" }).click();
     await expect(otherClient.getByRole("heading", { name: "We can’t find that page." })).toBeVisible();
 
+    await stalePage.goto("/login");
+    await stalePage.getByLabel("Email address").fill("admin@usota.test");
+    await stalePage.getByLabel("Password").fill(requiredEnv("DEV_ADMIN_PASSWORD"));
+    await stalePage.getByRole("button", { name: "Sign in" }).click();
+    await expect(stalePage).toHaveURL(/\/mfa\/setup$/);
     await adminPage.goto("/login");
     await adminPage.getByLabel("Email address").fill("admin@usota.test");
     await adminPage.getByLabel("Password").fill(requiredEnv("DEV_ADMIN_PASSWORD"));
     await adminPage.getByRole("button", { name: "Sign in" }).click();
+    const adminMfa = await enrollStaff(adminPage, "admin@usota.test", requiredEnv("DEV_ADMIN_PASSWORD"));
+    await stalePage.goto("/operations");
+    await expect(stalePage).toHaveURL(/\/mfa\/verify$/);
+    const staleApi = await staleContext.request.get("/api/admin/kyc/documents/test");
+    expect(staleApi.status()).toBe(403);
+    const trustedDevice = await staleContext.request.post("/api/auth/two-factor/verify-totp", {
+      data: { code: totp(adminMfa.secret), trustDevice: true },
+      headers: { origin: baseURL },
+    });
+    expect(trustedDevice.status()).toBe(400);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const response = await staleContext.request.post("/api/auth/two-factor/verify-totp", {
+        data: { code: "not-a-valid-code" },
+        headers: { origin: baseURL },
+      });
+      expect(response.status()).toBe(attempt >= 4 ? 429 : 401);
+    }
+    const blockedDisable = await adminContext.request.post("/api/auth/two-factor/disable", {
+      data: { password: requiredEnv("DEV_ADMIN_PASSWORD") },
+      headers: { origin: baseURL },
+    });
+    expect(blockedDisable.status()).toBe(403);
+    await adminPage.getByRole("button", { name: "Sign out" }).click();
+    await adminPage.getByLabel("Email address").fill("admin@usota.test");
+    await adminPage.getByLabel("Password").fill(requiredEnv("DEV_ADMIN_PASSWORD"));
+    await adminPage.getByRole("button", { name: "Sign in" }).click();
+    await adminPage.getByLabel("Use a one-time recovery code").check();
+    await adminPage.getByLabel("Recovery code", { exact: true }).fill(adminMfa.recoveryCode);
+    await adminPage.getByRole("button", { name: "Verify code" }).click();
+    await expect(adminPage).toHaveURL(/\/operations$/);
+    await adminPage.getByRole("button", { name: "Sign out" }).click();
+    await adminPage.getByLabel("Email address").fill("admin@usota.test");
+    await adminPage.getByLabel("Password").fill(requiredEnv("DEV_ADMIN_PASSWORD"));
+    await adminPage.getByRole("button", { name: "Sign in" }).click();
+    await adminPage.getByLabel("Use a one-time recovery code").check();
+    await adminPage.getByLabel("Recovery code", { exact: true }).fill(adminMfa.recoveryCode);
+    await adminPage.getByRole("button", { name: "Verify code" }).click();
+    await expect(adminPage.getByText(/code could not be verified/i)).toBeVisible();
+    await adminPage.getByLabel("Use a one-time recovery code").uncheck();
+    await adminPage.getByLabel("Authenticator code").fill(totp(adminMfa.secret));
+    await adminPage.getByRole("button", { name: "Verify code" }).click();
     await expect(adminPage).toHaveURL(/\/operations$/);
     await adminPage.setViewportSize({ width: 390, height: 844 });
     const operationsNav = adminPage.getByRole("navigation", {
@@ -237,13 +323,12 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await staffRow.getByRole("button", { name: "Save role" }).click();
     await expect(adminPage.getByText("Staff access updated.")).toBeVisible();
     await otherClient.goto("/client");
-    await otherClient.getByRole("button", { name: "Sign out" }).click();
     await expect(otherClient).toHaveURL(/\/login$/);
     await otherClient.goto("/login");
     await otherClient.getByLabel("Email address").fill(otherEmail);
     await otherClient.getByLabel("Password").fill(password);
     await otherClient.getByRole("button", { name: "Sign in" }).click();
-    await expect(otherClient).toHaveURL(/\/operations$/);
+    await enrollStaff(otherClient, otherEmail, password);
     await otherClient.goto("/operations/staff");
     await expect(otherClient).toHaveURL(/\/forbidden$/);
     await otherClient.goto(`/operations/requests/${requestId}`);
@@ -298,6 +383,7 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
       await expect(adminPage.getByText("This module does not collect case data, accept requests or offer operational services.")).toBeVisible();
     }
   } finally {
+    await staleContext.close();
     await adminContext.close();
     await otherClientContext.close();
     await pool.end();
@@ -315,6 +401,20 @@ test("public navigation, mobile menu and cross-origin auth protection", async ({
     }
   }
   await page.setViewportSize({ width: 390, height: 900 });
+  await page.route("**/", async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    await route.fulfill({
+      response,
+      body: html.replace("</body>", "<script>window.__cspInlineExecuted = true</script></body>"),
+    });
+  });
+  const home = await page.goto("/");
+  const policy = home?.headers()["content-security-policy"] ?? "";
+  expect(policy).toContain("'nonce-");
+  expect(policy).toContain("object-src 'none'");
+  expect(await page.evaluate(() => "__cspInlineExecuted" in window)).toBe(false);
+  await page.unroute("**/");
   await page.goto("/");
   await page.getByRole("button", { name: "Open navigation menu" }).click();
   await expect(page.getByRole("navigation", { name: "Mobile navigation" })).toBeVisible();

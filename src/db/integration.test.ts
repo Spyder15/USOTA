@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { count, eq } from "drizzle-orm";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { createAuth } from "@/lib/auth";
+import { consumeActionLimit } from "@/lib/action-rate-limit";
 import { decryptPii } from "@/lib/pii";
 import { buildSyntheticRuleScenarios } from "@/lib/referral-rule-simulation";
 import * as schema from "./schema";
@@ -358,6 +359,29 @@ afterAll(async () => {
 });
 
 describe("PostgreSQL schema and auth integration", () => {
+  it("atomically limits actions by server-side account and resets after the window", async () => {
+    const userId = randomUUID();
+    const execute = (query: import("drizzle-orm").SQL) => db.execute(query);
+    const now = Date.now();
+    const attempts = await Promise.all(
+      Array.from({ length: 40 }, () =>
+        consumeActionLimit(execute, userId, "client", now),
+      ),
+    );
+    expect(attempts.filter(Boolean)).toHaveLength(30);
+    expect(await consumeActionLimit(execute, randomUUID(), "client", now)).toBe(true);
+    expect(await consumeActionLimit(execute, userId, "operations", now)).toBe(true);
+    expect(await consumeActionLimit(execute, userId, "client", now + 60_000)).toBe(true);
+  });
+
+  it("fails closed when the rate-limit store is unavailable", async () => {
+    await expect(
+      consumeActionLimit(async () => {
+        throw new Error("database unavailable");
+      }, randomUUID(), "client"),
+    ).rejects.toThrow("database unavailable");
+  });
+
   it("registers users with hashed passwords and creates database sessions", async () => {
     const email = `member-${randomUUID()}@usota.test`;
     const password = "Local-Test-Password-5678";
@@ -973,5 +997,22 @@ describe("PostgreSQL schema and auth integration", () => {
     }
     expect(statuses).toContain(401);
     expect(statuses).toContain(429);
+  });
+
+  it("rate-limits registration and password-recovery endpoints", async () => {
+    for (const path of ["/sign-up/email", "/request-password-reset"]) {
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const response = await requestAuth(path, "POST", {
+          email: `rate-limit-${attempt}@example.invalid`,
+          password: "Synthetic-Test-Password-5678",
+          name: "Synthetic Test User",
+          phone: "+15555550199",
+        });
+        statuses.push(response.status);
+        if (response.status === 429) break;
+      }
+      expect(statuses).toContain(429);
+    }
   });
 });
