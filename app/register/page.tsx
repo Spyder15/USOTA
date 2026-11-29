@@ -1,30 +1,33 @@
 import Link from "next/link";
 import { AuthForm } from "@app/ui/auth-form";
+import { safeInternalPath } from "@/lib/redirect";
 
 export default async function RegisterPage({
   searchParams,
 }: {
-  searchParams: Promise<{ ref?: string }>;
+  searchParams: Promise<{ next?: string | string[] }>;
 }) {
-  const { ref } = await searchParams;
-  const initialReferralCode = typeof ref === "string" ? ref.slice(0, 64) : "";
+  const params = await searchParams;
+  const returnTo = safeInternalPath(
+    typeof params.next === "string" ? params.next : undefined,
+    "/client",
+  );
 
   return (
     <main className="auth-page">
       <section aria-labelledby="register-title" className="auth-card">
         <Link className="brand auth-brand" href="/">
-          <span className="brand-mark">U</span>
-          <span>USOTA</span>
+          <span className="brand-mark">F</span>
+          <span className="brand-wordmark">First Flight <strong>Fare</strong></span>
         </Link>
-        <span className="section-kicker">Account setup</span>
+        <span className="section-kicker">Client account</span>
         <h1 id="register-title">Create your account.</h1>
         <p className="auth-intro">
-          Registration creates a platform account only. It does not enroll you
-          in a funding phase or accept a contribution.
+          Create an account to submit and track travel-service enquiries.
         </p>
-        <AuthForm initialReferralCode={initialReferralCode} mode="register" />
+        <AuthForm mode="register" returnTo={returnTo} />
         <p className="auth-switch">
-          Already registered? <Link href="/login">Sign in</Link>
+          Already registered? <Link href={`/login?next=${encodeURIComponent(returnTo)}`}>Sign in</Link>
         </p>
       </section>
     </main>

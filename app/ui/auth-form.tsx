@@ -5,17 +5,16 @@ import { useRouter } from "next/navigation";
 
 type AuthFormProps = {
   mode: "login" | "register";
-  initialReferralCode?: string;
+  returnTo: string;
 };
 
 export function AuthForm({
   mode,
-  initialReferralCode = "",
+  returnTo,
 }: AuthFormProps) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
-  const [referralCode, setReferralCode] = useState(initialReferralCode);
   const isRegister = mode === "register";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -41,9 +40,6 @@ export function AuthForm({
                   email,
                   password,
                   phone: String(formData.get("phone") ?? "").trim(),
-                  ...(referralCode.trim()
-                    ? { referralCode: referralCode.trim().toUpperCase() }
-                    : {}),
                 }
               : { email, password },
           ),
@@ -65,7 +61,28 @@ export function AuthForm({
     }
 
     setPending(false);
-    router.replace("/dashboard");
+    let destination = returnTo;
+    try {
+      const sessionResponse = await fetch("/api/auth/get-session", {
+        credentials: "same-origin",
+      });
+      const sessionPayload: unknown = await sessionResponse.json();
+      if (
+        typeof sessionPayload === "object" &&
+        sessionPayload !== null &&
+        "user" in sessionPayload &&
+        typeof sessionPayload.user === "object" &&
+        sessionPayload.user !== null &&
+        "role" in sessionPayload.user &&
+        (sessionPayload.user.role === "admin" ||
+          sessionPayload.user.role === "operations")
+      ) {
+        destination = "/operations";
+      }
+    } catch {
+      destination = returnTo;
+    }
+    router.replace(destination);
     router.refresh();
   }
 
@@ -95,22 +112,6 @@ export function AuthForm({
             type="tel"
           />
           <span className="field-note">Use international format, including country code.</span>
-        </label>
-      )}
-      {isRegister && (
-        <label>
-          Referral code (optional)
-          <input
-            autoCapitalize="characters"
-            autoComplete="off"
-            maxLength={64}
-            name="referralCode"
-            onChange={(event) => setReferralCode(event.currentTarget.value)}
-            value={referralCode}
-          />
-          <span className="field-note">
-            This records direct signup attribution only; it does not calculate earnings.
-          </span>
         </label>
       )}
       <label>

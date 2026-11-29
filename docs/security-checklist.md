@@ -1,31 +1,31 @@
-# Security checklist
+# First Flight Fare security checklist
 
-## Implemented in this milestone
+## Implemented protections
 
-- [x] Password hashing and database-backed session lifecycle delegated to Better Auth.
-- [x] Authentication rate-limit counters stored in PostgreSQL.
-- [x] User/admin roles are server-owned; new signups cannot assign privileged fields.
-- [x] Server-side session checks on member/admin pages and every administrative server action.
-- [x] Parameterized Drizzle queries and Zod validation at action boundaries.
-- [x] Same-origin check on document upload; Better Auth origin checks on authentication.
-- [x] HTTP-only authentication cookies, production secure-cookie setting, and common security headers.
-- [x] Contact numbers are encrypted with AES-256-GCM using an environment-provided key; they are not returned from auth endpoints.
-- [x] Passport number is not a user/account field. Passport document upload is independently disabled by default and requires privacy/compliance flags.
-- [x] KYC documents are AES-256-GCM encrypted outside public storage, use random storage keys, are size/MIME/signature checked, and are served only to admins with `no-store` headers and audit records.
-- [x] Database foreign keys, uniqueness/idempotency constraints, positive integer-base-unit amounts, network/token evidence checks, and protected final-state records.
-- [x] Audit and ledger entries are append-only under database triggers; admin status actions are transactional with audit insertion.
-- [x] No real chain keys, credentials, passport data, or financial seed records are included.
+- [x] Better Auth handles password hashing and database-backed session lifecycle/rate limits.
+- [x] User roles are stored and enforced on the server; registration cannot select a privileged role.
+- [x] Client and operations pages/actions verify sessions and role permissions server-side.
+- [x] Client service-request reads require ownership; internal notes are excluded from client-visible history.
+- [x] Zod and domain validation run at server action/API boundaries; Drizzle uses parameterized queries.
+- [x] Service-request events and existing audit/ledger histories are append-only under database protections.
+- [x] Service-request status transitions are validated in application logic and by a database trigger.
+- [x] Administrative case and role changes are audited; sensitive operations use transactions.
+- [x] HTTP-only authentication cookies, production secure-cookie setting and security headers are configured.
+- [x] Contact numbers use application-layer encryption; they are excluded from authentication responses.
+- [x] Legacy KYC document endpoints require explicit flags and encryption keys and are disabled by default.
+- [x] No airline integration, payment provider, production support contact or external notification credential is hardcoded.
 
-## Required before production
+## Before production use
 
-- [ ] Select email-verification and password-recovery delivery provider; implement and test verification/reset flows.
-- [ ] Add admin MFA and review the role/permission matrix; establish break-glass and account recovery.
-- [ ] Use a managed secrets manager and distinct production `AUTH_SECRET`, `PII_ENCRYPTION_KEY`, and KYC document encryption key; document rotation and recovery.
-- [ ] Select a KYC provider, accepted document classes, lawful basis, privacy notice, retention/deletion process, malware scanning, and durable encrypted object storage before enabling collection.
-- [ ] Use separate migration-owner and least-privilege runtime PostgreSQL roles; test constraints/triggers and backups on the target PostgreSQL service.
-- [ ] Store names and email addresses in a managed PostgreSQL service with encryption at rest, TLS, backups, and access controls; define retention/deletion rules for all personal data.
-- [ ] Confirm legal jurisdiction, offering terms, financial rules, withdrawal/refund rules, and approved risk disclosures.
-- [ ] Select USDT chain/token/custody model; implement independent verification, confirmation/reorg handling, reconciliation, and operational alerts before enabling payments.
-- [ ] Add production monitoring, incident response, backup/restore drills, dependency scanning, penetration testing, and load testing.
+- [ ] Confirm legal company details, jurisdictions, privacy notice, terms, support contacts, data ownership and retention/deletion process.
+- [ ] Use unique production authentication and PII encryption secrets, a managed secret store, documented rotation/recovery and TLS.
+- [ ] Add admin MFA, email verification, password recovery and authorized account recovery.
+- [ ] Review client/operations/admin permissions using separate least-privilege accounts and verify cross-client data isolation.
+- [ ] Use distinct migration-owner and least-privilege runtime database credentials; take and restore-test backups before migration.
+- [ ] Configure production monitoring, incident response, access logging, backup/restore drills and dependency/security scanning.
+- [ ] Validate the additive service-request migration and application against the actual managed PostgreSQL version before rollout.
+- [ ] Define support staffing, escalation, notification and operational audit-retention policies.
+- [ ] Select and review a flight provider/GDS, booking/payment boundaries and passenger-data handling before claiming live search or accepting bookings.
+- [ ] Perform independent security, accessibility, privacy and load reviews appropriate to the confirmed launch scope.
 
-Document uploads, passport collection, and all real-money transfers remain disabled by default.
+Travel requests must remain enquiries until flight, booking, ticketing and payment integrations are explicitly implemented and approved. Do not collect passport/payment-card data or enable legacy financial/KYC features as part of this rebrand.

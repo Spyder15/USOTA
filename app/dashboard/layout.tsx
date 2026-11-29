@@ -1,16 +1,8 @@
-import { PortalHeader } from "@app/ui/portal-header";
-import { requireUser } from "@/lib/access";
+import { redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
-
-export default async function DashboardLayout({
+export default function LegacyDashboardLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const session = await requireUser();
-  return (
-    <>
-      <PortalHeader name={session.user.name} />
-      {children}
-    </>
-  );
+  void children;
+  redirect("/client");
 }

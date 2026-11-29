@@ -7,6 +7,7 @@ import {
   canReviewKyc,
   canReviewWithdrawal,
   isAdminRole,
+  isOperationsRole,
 } from "./authorization";
 
 describe("role and review permissions", () => {
@@ -14,6 +15,9 @@ describe("role and review permissions", () => {
     expect(isAdminRole("admin")).toBe(true);
     expect(isAdminRole("user")).toBe(false);
     expect(isAdminRole(undefined)).toBe(false);
+    expect(isOperationsRole("operations")).toBe(true);
+    expect(isOperationsRole("admin")).toBe(true);
+    expect(isOperationsRole("user")).toBe(false);
     expect(canPostFinancialLedger("admin")).toBe(true);
     expect(canPostFinancialLedger("user")).toBe(false);
   });

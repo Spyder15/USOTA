@@ -25,6 +25,8 @@ import {
   ledgerTransactions,
   rateLimit,
   sessions,
+  serviceRequestEvents,
+  serviceRequests,
   simulatedDepositEvents,
   users,
 } from "./schema";
@@ -858,6 +860,78 @@ describe("PostgreSQL schema and auth integration", () => {
 
     expect(scenario.binaryMatch.hypotheticalMatchBaseUnits).toBe(20_000_000n);
     expect(after[0]?.value).toBe(before[0]?.value);
+  });
+
+  it("stores travel requests, keeps event history immutable, and guards status transitions", async () => {
+    const userId = randomUUID();
+    const requestId = randomUUID();
+    const eventId = randomUUID();
+    await db.insert(users).values({
+      id: userId,
+      name: "Synthetic Travel Client",
+      email: `travel-client-${userId}@firstflightfare.test`,
+      referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+    });
+    await db.insert(serviceRequests).values({
+      id: requestId,
+      reference: `FFF-202611-${requestId.replaceAll("-", "").slice(0, 8).toUpperCase()}`,
+      userId,
+      moduleKey: "travel",
+      serviceType: "FLIGHT_SEARCH",
+      subject: "Synthetic itinerary enquiry",
+      tripDetails: {
+        tripType: "ONE_WAY",
+        passengers: 1,
+        cabinClass: "ECONOMY",
+        legs: [{ origin: "JFK", destination: "LHR", date: "2027-01-15" }],
+      },
+    });
+    await db.insert(serviceRequestEvents).values({
+      id: eventId,
+      serviceRequestId: requestId,
+      eventType: "REQUEST_SUBMITTED",
+      visibility: "CLIENT",
+      actorUserId: userId,
+      message: "Synthetic request for an integration test.",
+    });
+
+    await db
+      .update(serviceRequests)
+      .set({ status: "UNDER_REVIEW" })
+      .where(eq(serviceRequests.id, requestId));
+    await expect(
+      db
+        .update(serviceRequests)
+        .set({ status: "SUBMITTED" })
+        .where(eq(serviceRequests.id, requestId)),
+    ).rejects.toThrow();
+    await expect(
+      db
+        .update(serviceRequestEvents)
+        .set({ message: "Changed after original submission." })
+        .where(eq(serviceRequestEvents.id, eventId)),
+    ).rejects.toThrow();
+    await expect(
+      db.delete(serviceRequestEvents).where(eq(serviceRequestEvents.id, eventId)),
+    ).rejects.toThrow();
+
+    const stored = await db
+      .select({
+        status: serviceRequests.status,
+        moduleKey: serviceRequests.moduleKey,
+      })
+      .from(serviceRequests)
+      .where(eq(serviceRequests.id, requestId))
+      .limit(1);
+    expect(stored[0]).toEqual({ status: "UNDER_REVIEW", moduleKey: "travel" });
+    const storedEvent = await db
+      .select({ message: serviceRequestEvents.message })
+      .from(serviceRequestEvents)
+      .where(eq(serviceRequestEvents.id, eventId))
+      .limit(1);
+    expect(storedEvent[0]?.message).toBe(
+      "Synthetic request for an integration test.",
+    );
   });
 
   it("keeps immutable audit history without blocking account deletion", async () => {

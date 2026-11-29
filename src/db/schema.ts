@@ -121,6 +121,20 @@ export const ledgerTransactionStatusEnum = pgEnum("ledger_transaction_status", [
 
 export const binaryLegEnum = pgEnum("binary_leg", ["LEFT", "RIGHT"]);
 
+export const serviceRequestStatusEnum = pgEnum("service_request_status", [
+  "SUBMITTED",
+  "UNDER_REVIEW",
+  "AWAITING_CLIENT_INFORMATION",
+  "IN_PROGRESS",
+  "COMPLETED",
+  "CANCELLED",
+]);
+
+export const serviceRequestVisibilityEnum = pgEnum(
+  "service_request_visibility",
+  ["CLIENT", "INTERNAL"],
+);
+
 export const businessRuleDecisionEnum = pgEnum("business_rule_decision", [
   "APPROVED",
   "REJECTED",
@@ -153,7 +167,10 @@ export const users = pgTable(
       .defaultNow(),
   },
   (table) => [
-    check("user_role_valid", sql`${table.role} in ('user', 'admin')`),
+    check(
+      "user_role_valid",
+      sql`${table.role} in ('user', 'admin', 'operations')`,
+    ),
     index("user_created_at_idx").on(table.createdAt),
     index("user_referred_by_idx").on(table.referredById),
   ],
@@ -807,6 +824,115 @@ export const binaryTreeSettings = pgTable(
   ],
 );
 
+export const serviceRequests = pgTable(
+  "service_requests",
+  {
+    id: text("id").primaryKey(),
+    reference: text("reference").notNull().unique(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    moduleKey: text("module_key").notNull().default("travel"),
+    serviceType: text("service_type").notNull(),
+    subject: text("subject").notNull(),
+    tripDetails: jsonb("trip_details").$type<{
+      tripType?: "ONE_WAY" | "ROUND_TRIP" | "MULTI_CITY";
+      passengers?: number;
+      cabinClass?: "ECONOMY" | "PREMIUM_ECONOMY" | "BUSINESS" | "FIRST";
+      legs?: Array<{
+        origin: string;
+        destination: string;
+        date: string;
+      }>;
+    }>(),
+    clientSummary: text("client_summary"),
+    status: serviceRequestStatusEnum("status")
+      .notNull()
+      .default("SUBMITTED"),
+    assignedToId: text("assigned_to_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "service_request_module_travel_only",
+      sql`${table.moduleKey} = 'travel'`,
+    ),
+    check(
+      "service_request_type_valid",
+      sql`${table.serviceType} in ('FLIGHT_SEARCH', 'CORPORATE_TRAVEL', 'GROUP_TRAVEL', 'ITINERARY_ASSISTANCE', 'BOOKING_MODIFICATION', 'CANCELLATION', 'BUSINESS_OPERATIONS')`,
+    ),
+    check("service_request_subject_length", sql`length(${table.subject}) between 3 and 160`),
+    check(
+      "service_request_client_summary_length",
+      sql`${table.clientSummary} IS NULL OR length(${table.clientSummary}) <= 4000`,
+    ),
+    check(
+      "service_request_assignee_role",
+      sql`${table.assignedToId} IS NULL OR ${table.assignedToId} <> ${table.userId}`,
+    ),
+    index("service_requests_user_created_idx").on(
+      table.userId,
+      table.createdAt,
+    ),
+    index("service_requests_status_created_idx").on(
+      table.status,
+      table.createdAt,
+    ),
+    index("service_requests_assignee_status_idx").on(
+      table.assignedToId,
+      table.status,
+    ),
+  ],
+);
+
+export const serviceRequestEvents = pgTable(
+  "service_request_events",
+  {
+    id: text("id").primaryKey(),
+    serviceRequestId: text("service_request_id")
+      .notNull()
+      .references(() => serviceRequests.id, { onDelete: "restrict" }),
+    eventType: text("event_type").notNull(),
+    visibility: serviceRequestVisibilityEnum("visibility")
+      .notNull()
+      .default("CLIENT"),
+    actorUserId: text("actor_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    fromStatus: serviceRequestStatusEnum("from_status"),
+    toStatus: serviceRequestStatusEnum("to_status"),
+    message: text("message").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "service_request_event_type_valid",
+      sql`${table.eventType} in ('REQUEST_SUBMITTED', 'CLIENT_MESSAGE', 'STATUS_UPDATED', 'ASSIGNED', 'INTERNAL_NOTE', 'OUTCOME_RECORDED')`,
+    ),
+    check(
+      "service_request_event_message_length",
+      sql`length(${table.message}) between 1 and 4000`,
+    ),
+    check(
+      "service_request_event_status_pair",
+      sql`(${table.fromStatus} IS NULL AND ${table.toStatus} IS NULL) OR (${table.fromStatus} IS NOT NULL AND ${table.toStatus} IS NOT NULL)`,
+    ),
+    index("service_request_events_history_idx").on(
+      table.serviceRequestId,
+      table.createdAt,
+    ),
+  ],
+);
+
 export const auditLogs = pgTable(
   "audit_logs",
   {
@@ -853,5 +979,7 @@ export const schema = {
   businessRules,
   businessRuleVersions,
   businessRuleDecisions,
+  serviceRequests,
+  serviceRequestEvents,
   auditLogs,
 };

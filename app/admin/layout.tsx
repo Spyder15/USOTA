@@ -1,16 +1,8 @@
-import { PortalHeader } from "@app/ui/portal-header";
-import { requireAdmin } from "@/lib/access";
+import { redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
-
-export default async function AdminLayout({
+export default function LegacyAdminLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const session = await requireAdmin();
-  return (
-    <>
-      <PortalHeader admin name={session.user.name} />
-      {children}
-    </>
-  );
+  void children;
+  redirect("/operations");
 }

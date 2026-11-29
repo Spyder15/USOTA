@@ -1,45 +1,67 @@
-# API and workflow notes
+# Application routes and request workflows
 
-This milestone uses Better Auth routes, one gated document API, and server actions for portal workflows. There is no public real-deposit, transfer, withdrawal-request, return-allocation, referral-payout, or financial-adjustment API. The only deposit-request flow is simulation-only and can be activated exclusively in local development.
+The application uses Next.js server-rendered pages, server actions and Better Auth route handlers. Travel enquiries are stored in the application database; there is no public airline search API or booking endpoint.
 
-## Authentication
+## Public routes
+
+| Route | Purpose |
+| --- | --- |
+| `/` | Brand homepage and validated travel enquiry search form |
+| `/travel` | Travel enquiry services and clear booking limitations |
+| `/corporate` | Business-process outsourcing enquiry information |
+| `/about` | Company/product positioning without unverified credentials |
+| `/contact`, `/support` | Configured contact options or explicit unconfigured placeholder |
+| `/privacy`, `/terms` | Privacy information and service/request disclosures |
+| `/login`, `/register` | Better Auth client account authentication |
+
+Flight search validates trip type, origin, destination, dates, passenger count and cabin selection. Search values are carried forward to the account/request flow; no upstream inventory provider is contacted and no fare or booking result is returned.
+
+## Client portal
+
+| Route | Purpose |
+| --- | --- |
+| `/client` | Client overview and own open/recent service requests |
+| `/client/services` | Current service directory and inactive module labels |
+| `/client/profile` | Client profile |
+| `/client/requests` | Own request list and request creation |
+| `/client/requests/{id}` | Own request status, client-visible communication and permitted follow-up/cancellation |
+
+A new request is validated on the server, assigned a unique `FFF-YYYYMM-XXXXXXXX` reference, and stored with its initial immutable event in a transaction. The request refers to a service enquiry; it does not reserve a flight.
+
+Clients can read a request only when its owner matches the authenticated user. Request event queries are visibility-filtered: clients can read `CLIENT` events but never internal notes. Server actions verify authentication, request ownership, current status and allowed state transition; browser controls are not trusted.
+
+## Operations portal
+
+| Route | Purpose |
+| --- | --- |
+| `/operations` | Queue and basic status counts |
+| `/operations/requests/{id}` | Authorized case status, assignment, client-visible updates, outcome and internal notes |
+| `/operations/clients` | Client records needed for case handling |
+| `/operations/clients/{id}` | Client profile and authorized request history |
+| `/operations/audit` | Administrative audit-history review |
+| `/operations/staff` | Admin-only operations-role management |
+
+Operations and admin access is checked on the server. Operations staff may manage enquiries and add private notes. Admin-only operations (such as staff role changes and privileged assignments) require an admin session and are audited. Status transitions are checked in application logic and by a database trigger. Completion requires an outcome summary. An outcome is not a ticket, PNR, airline confirmation or payment.
+
+## Authentication routes
 
 | Method and path | Behavior |
 | --- | --- |
-| `POST /api/auth/sign-up/email` | Creates an account with name, email, password, international-format contact number, and an optional existing direct referral code. The server resolves the code and stores a direct relationship; the new member receives a generated code. Password hashing and session creation are handled by Better Auth. User-supplied role/status/referrer IDs are rejected/ignored. |
-| `POST /api/auth/sign-in/email` | Authenticates credentials and creates a database-backed session. |
-| `POST /api/auth/sign-out` | Revokes the current database session and expires its cookie. |
-| `GET /api/auth/get-session` | Returns the current authenticated session, excluding the contact number. |
+| `POST /api/auth/sign-up/email` | Creates an account through Better Auth; role is not user-selectable |
+| `POST /api/auth/sign-in/email` | Authenticates credentials and starts a database-backed session |
+| `POST /api/auth/sign-out` | Revokes the current session |
+| `GET /api/auth/get-session` | Returns the current authenticated session |
 
-Auth routes use Better Auth origin checks, database-backed rate limiting, HTTP-only cookies, and server-side session lookup. The cookie is marked secure in production. Email verification and password recovery email delivery are not configured.
+Authentication uses Better Auth origin checks, database-backed rate limiting, HTTP-only cookies, and server-side session lookup. Production cookies require HTTPS. Email verification and password-recovery delivery are not configured.
 
-## KYC documents
+## Legacy APIs and protected data
 
-### `POST /api/kyc/documents`
+Existing KYC-document and financial endpoints are retained for compatibility with the earlier application and historical data. They are not linked from the new First Flight Fare UI; KYC collection and financial write gates remain disabled. Do not treat legacy simulated-deposit events as actual blockchain confirmations, or legacy ledger data as travel-service activity.
 
-Authenticated same-origin `multipart/form-data` upload:
+The KYC document route requires its explicit document/privacy/compliance configuration and encryption key; passport uploads need a separate flag. These settings are disabled in `.env.example`. The corresponding admin document retrieval requires an active admin and records an audit event. Review the existing security and privacy documentation before changing any legacy access path.
 
-- `submissionId`: the current user's open KYC submission UUID.
-- `category`: `SUPPORTING_DOCUMENT` or `PASSPORT`.
-- `file`: PDF, JPEG, or PNG, maximum 5 MiB.
+## Request state and visibility
 
-The route validates authentication, origin, submission ownership/status, request/file size, MIME and file signature; it encrypts bytes with AES-256-GCM and stores a random-keyed file outside the public directory. Original filenames are not stored. Uploads are rejected unless `KYC_DOCUMENTS_ENABLED`, `KYC_PRIVACY_APPROVED`, and `KYC_COMPLIANCE_APPROVED` are all `true` and `KYC_ENCRYPTION_KEY` is configured. Passport uploads additionally require `KYC_PASSPORT_COLLECTION_ENABLED=true`. All are false/empty in `.env.example`; do not enable them until the required approvals/provider workflow are complete.
+The supported request states are `SUBMITTED`, `UNDER_REVIEW`, `AWAITING_CLIENT_INFORMATION`, `IN_PROGRESS`, `COMPLETED`, and `CANCELLED`. The shared transition helper and database trigger reject illegal transitions. Request event history is append-only; corrections are new events, not edits to history.
 
-### `GET /api/admin/kyc/documents/{documentId}`
-
-Requires an active admin session. Decrypts and streams the document with no-store/nosniff headers and records an audit event. It does not expose a public file URL.
-
-## Portal operations
-
-- `/dashboard`, `/dashboard/investments`, `/dashboard/deposits`, `/dashboard/activity`, `/dashboard/referrals`, and `/dashboard/kyc` are server-rendered, session-protected member pages. The investment view exposes only accounts joined to a posted `VERIFIED_DEPOSIT` transaction. Referral accounts are listed by stored direct-sponsor attribution with a count of posted, ledger-backed verified-deposit activity; synthetic events, amounts, earnings, binary legs, and payouts are excluded. KYC requests record status metadata only; they do not collect passport numbers.
-- `/admin`, `/admin/users`, `/admin/kyc`, `/admin/records`, `/admin/deposits`, `/admin/ledger`, `/admin/referrals`, `/admin/rules`, and `/admin/rules/simulator` are server-rendered, admin-role-protected pages. The referral view shows the stored sponsor tree and existing binary-placement status; rule pages show immutable versions, proposal/decision reasons, approver identity, and audit history.
-- Outside production, the rule simulator runs only hard-coded synthetic examples for the proposed 5% direct rate, 1:1 weaker-leg monthly ROI-volume match with direct-sponsor exclusion, and 3× cap arithmetic. It is not connected to member accounts, deposits, actual ROI, or ledger posting; in production, the simulator returns a disabled state without running calculations. The eligible bases, placements, carry-forward, cap interactions, and re-top-up rules remain unresolved, so these examples do not enable production calculations or financial activity.
-- A member deposit request stores a simulation-only request and does not issue a wallet address or payment instruction. An admin can invoke `runSimulatedVerificationAction` to create an HMAC-signed synthetic provider event. The provider is available only when `NODE_ENV=development`, `USOTA_SIMULATED_DEPOSITS_ENABLED=true`, and `USOTA_SIMULATION_HMAC_KEY` decodes to 32 bytes; production always rejects it. Event authenticity, request amount, asset/decimals, network/token sentinel, and unique provider/transaction identifiers are checked before the accepted event and balanced `SIMULATED_DEPOSIT` ledger transaction are atomically recorded. The fixed network/token identities are `SIMULATION_ONLY` / `SYNTHETIC_USDT_NO_VALUE`; they are not a supported blockchain or token.
-- Invalid or conflicting events are recorded as rejected/conflicting and moved to `UNDER_REVIEW`. Admin review requires an explicit reason and records an immutable state event and audit row. A simulation failure does not create ledger postings. Database constraints independently require accepted synthetic source evidence, matching request amount/token identity, a verified request link, balanced postings, and immutable history.
-- Server actions update standard-user account status and review only allowed KYC/deposit/withdrawal states. Each sensitive action inserts an audit record in the same database transaction.
-- `postVerifiedDepositAction` posts only a deposit record that was already marked `CONFIRMED` with chain-evidence fields; it cannot confirm a deposit or independently verify its chain data. It atomically creates a balanced double-entry transaction, an investment account with `PENDING_RULES` status, an immutable account event, and an audit event. The action is rejected unless `FINANCIAL_LEDGER_WRITES_ENABLED=true`.
-- `recordManualAdjustmentAction` requires two distinct accounts with an identical token/network/contract identity, a positive integer base-unit amount, a reference, a reason, an idempotency key, admin access, and the same ledger-write gate. It writes a new balanced transaction and audit row; it does not edit account balances or authorize user earnings/withdrawals.
-- Rule proposal and decision actions create immutable history. Approval requires `BUSINESS_RULE_APPROVALS_ENABLED=true`, a newer version, and a different admin than the proposer. Rejection can be recorded while approvals are disabled. Approval records are not a substitute for owner/legal/financial authorization.
-- Admin review cannot mark real deposit records `CONFIRMED`, withdrawal records `APPROVED`/`PAID`, or alter verified ledger entries. The simulator cannot verify blockchain evidence or initiate transfers.
-
-Page data and server-action validation are enforced on the server. Financial fields use integer token base units and require explicit asset/network/token identity before verified ledger summaries are shown.
+No email, SMS, webhook or external provider notification is sent when an event is added. Client-visible updates appear in the signed-in portal. Internal notes and administrative audit records are not exposed as client messages.

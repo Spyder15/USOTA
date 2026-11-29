@@ -1,4 +1,6 @@
-# Financial ledger migration and recovery
+# Legacy financial ledger migration and recovery
+
+> This runbook documents retained USOTA-era financial data and code. It is not part of First Flight Fare's travel enquiry workflow. Do not expose balances in the travel portal or enable financial writes as part of the rebrand.
 
 ## Scope and safeguards
 

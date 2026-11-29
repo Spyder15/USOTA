@@ -29,7 +29,7 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
   }
 
   return betterAuth({
-    appName: "USOTA",
+    appName: "First Flight Fare",
     baseURL,
     secret,
     trustedOrigins: [trustedOrigin],
@@ -46,7 +46,7 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
     user: {
       additionalFields: {
         role: {
-          type: ["user", "admin"],
+          type: ["user", "admin", "operations"],
           required: false,
           defaultValue: "user",
           input: false,
@@ -78,7 +78,7 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
         referralCode: {
           type: "string",
           required: false,
-          input: true,
+          input: false,
         },
         referredById: {
           type: "string",
@@ -98,40 +98,11 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
                 message: "A valid international phone number is required.",
               });
             }
-            let referredById: string | null = null;
-            const suppliedReferralCode =
-              "referralCode" in user && typeof user.referralCode === "string"
-                ? user.referralCode.trim().toUpperCase()
-                : "";
-            if (suppliedReferralCode) {
-              const referralCode = z
-                .string()
-                .min(8)
-                .max(64)
-                .regex(/^[A-Z0-9_-]+$/)
-                .safeParse(suppliedReferralCode);
-              if (!referralCode.success) {
-                throw new APIError("BAD_REQUEST", {
-                  message: "The referral code is invalid.",
-                });
-              }
-              const sponsors = await getDb()
-                .select({ id: users.id })
-                .from(users)
-                .where(eq(users.referralCode, referralCode.data))
-                .limit(1);
-              if (!sponsors[0]) {
-                throw new APIError("BAD_REQUEST", {
-                  message: "The referral code was not found.",
-                });
-              }
-              referredById = sponsors[0].id;
-            }
             return {
               data: {
                 ...user,
                 referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
-                referredById,
+                referredById: null,
                 phone: encryptPii(phone.data, getPiiEncryptionKey()),
               },
             };

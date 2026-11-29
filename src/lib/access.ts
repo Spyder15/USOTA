@@ -2,7 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getAuth } from "@/lib/auth";
-import { isAdminRole } from "@/lib/authorization";
+import { isAdminRole, isOperationsRole } from "@/lib/authorization";
 
 export async function getCurrentSession() {
   return getAuth().api.getSession({ headers: await headers() });
@@ -22,6 +22,14 @@ export async function requireUser() {
 export async function requireAdmin() {
   const session = await requireUser();
   if (!isAdminRole(session.user.role)) {
+    redirect("/forbidden");
+  }
+  return session;
+}
+
+export async function requireOperationsUser() {
+  const session = await requireUser();
+  if (!isOperationsRole(session.user.role)) {
     redirect("/forbidden");
   }
   return session;

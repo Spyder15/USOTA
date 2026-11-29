@@ -2,6 +2,10 @@ export function isAdminRole(role: string | null | undefined): boolean {
   return role === "admin";
 }
 
+export function isOperationsRole(role: string | null | undefined): boolean {
+  return role === "admin" || role === "operations";
+}
+
 export function canPostFinancialLedger(
   actorRole: string | null | undefined,
 ): boolean {
