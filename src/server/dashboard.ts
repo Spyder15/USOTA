@@ -1,10 +1,12 @@
 import "server-only";
-import { count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   businessRules,
   depositRecords,
   financialLedgerEntries,
+  investmentAccounts,
+  ledgerTransactions,
   users,
   withdrawalRecords,
 } from "@/db/schema";
@@ -86,9 +88,24 @@ export async function getDashboardData(userId: string) {
         id: users.id,
         name: users.name,
         createdAt: users.createdAt,
+        verifiedDepositCount: count(ledgerTransactions.id),
       })
       .from(users)
+      .leftJoin(investmentAccounts, eq(investmentAccounts.userId, users.id))
+      .leftJoin(
+        ledgerTransactions,
+        and(
+          eq(
+            ledgerTransactions.id,
+            investmentAccounts.sourceTransactionId,
+          ),
+          eq(ledgerTransactions.eventType, "VERIFIED_DEPOSIT"),
+          eq(ledgerTransactions.status, "POSTED"),
+          eq(ledgerTransactions.sourceType, "deposit_record"),
+        ),
+      )
       .where(eq(users.referredById, userId))
+      .groupBy(users.id, users.name, users.createdAt)
       .orderBy(desc(users.createdAt))
       .limit(200),
     db

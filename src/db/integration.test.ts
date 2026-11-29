@@ -6,6 +6,7 @@ import { count, eq } from "drizzle-orm";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { createAuth } from "@/lib/auth";
 import { decryptPii } from "@/lib/pii";
+import { buildSyntheticRuleScenarios } from "@/lib/referral-rule-simulation";
 import * as schema from "./schema";
 import {
   accounts,
@@ -819,6 +820,44 @@ describe("PostgreSQL schema and auth integration", () => {
         createdBy: sponsorId,
       }),
     ).rejects.toThrow();
+  });
+
+  it("persists direct sponsor attribution and keeps hypothetical scenarios out of the ledger", async () => {
+    const sponsorId = randomUUID();
+    const memberId = randomUUID();
+    await db.insert(users).values([
+      {
+        id: sponsorId,
+        name: "Synthetic Referral Sponsor",
+        email: `referral-sponsor-${sponsorId}@usota.test`,
+        referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+      },
+      {
+        id: memberId,
+        name: "Synthetic Referred Member",
+        email: `referral-member-${memberId}@usota.test`,
+        referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+        referredById: sponsorId,
+      },
+    ]);
+
+    const storedMember = await db
+      .select({ referredById: users.referredById })
+      .from(users)
+      .where(eq(users.id, memberId))
+      .limit(1);
+    expect(storedMember[0]?.referredById).toBe(sponsorId);
+
+    const before = await db
+      .select({ value: count() })
+      .from(ledgerTransactions);
+    const scenario = buildSyntheticRuleScenarios();
+    const after = await db
+      .select({ value: count() })
+      .from(ledgerTransactions);
+
+    expect(scenario.binaryMatch.hypotheticalMatchBaseUnits).toBe(20_000_000n);
+    expect(after[0]?.value).toBe(before[0]?.value);
   });
 
   it("keeps immutable audit history without blocking account deletion", async () => {

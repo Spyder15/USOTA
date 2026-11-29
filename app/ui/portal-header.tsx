@@ -22,7 +22,9 @@ export function PortalHeader({ name, admin = false }: PortalHeaderProps) {
             <Link href="/admin/records">Records</Link>
             <Link href="/admin/deposits">Deposit simulation</Link>
             <Link href="/admin/ledger">Ledger & audit</Link>
+            <Link href="/admin/referrals">Referral tree</Link>
             <Link href="/admin/rules">Business rules</Link>
+            <Link href="/admin/rules/simulator">Rule simulator</Link>
           </>
         ) : (
           <>

@@ -63,7 +63,7 @@ test("public site, registration, direct referral attribution, and protected memb
 
     await page.goto("/dashboard/referrals");
     await expect(page.getByText("No direct referrals yet")).toBeVisible();
-    await expect(page.getByText("No referral earnings or binary volume are calculated.")).toBeVisible();
+    await expect(page.getByText(/This is activity only, not referral income/)).toBeVisible();
 
     await referredPage.goto(`/register?ref=${referralCode}`);
     await expect(referredPage.getByLabel("Referral code (optional)")).toHaveValue(
@@ -81,6 +81,7 @@ test("public site, registration, direct referral attribution, and protected memb
 
     await page.goto("/dashboard/referrals");
     await expect(page.getByText("Synthetic Referred Member")).toBeVisible();
+    await expect(page.getByText("0 ledger-recorded deposits")).toBeVisible();
     const referralRelationship = await pool.query(
       `SELECT referred_by_id FROM "user" WHERE email = $1`,
       [referredEmail],
@@ -117,6 +118,10 @@ test("public site, registration, direct referral attribution, and protected memb
     await page.goto("/admin/ledger");
     await expect(page).toHaveURL(/\/forbidden$/);
     await page.goto("/admin/rules");
+    await expect(page).toHaveURL(/\/forbidden$/);
+    await page.goto("/admin/referrals");
+    await expect(page).toHaveURL(/\/forbidden$/);
+    await page.goto("/admin/rules/simulator");
     await expect(page).toHaveURL(/\/forbidden$/);
   } finally {
     await referredContext.close();
@@ -360,7 +365,16 @@ test("admin access is role-protected and a member cannot mutate another user's f
     const adminNavigation = page.getByRole("navigation", {
       name: "Admin navigation",
     });
-    for (const label of ["Overview", "Users", "KYC", "Records", "Ledger & audit", "Business rules"]) {
+    for (const label of [
+      "Overview",
+      "Users",
+      "KYC",
+      "Records",
+      "Ledger & audit",
+      "Referral tree",
+      "Business rules",
+      "Rule simulator",
+    ]) {
       await expect(adminNavigation.getByRole("link", { name: label })).toBeVisible();
     }
     await page.goto("/admin/ledger");
@@ -376,6 +390,13 @@ test("admin access is role-protected and a member cannot mutate another user's f
     ).toBeVisible();
     await expect(page.getByRole("heading", { name: "Version and approval history" })).toBeVisible();
     await expect(page.getByText(/Placement enabled:\s*No/)).toBeVisible();
+    await page.goto("/admin/referrals");
+    await expect(page.getByRole("heading", { name: "Referral relationships" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sponsor tree" })).toBeVisible();
+    await page.goto("/admin/rules/simulator");
+    await expect(page.getByRole("heading", { name: "Proposed rule scenarios" })).toBeVisible();
+    await expect(page.getByText("5.000000 synthetic units")).toBeVisible();
+    await expect(page.getByText("Not modeled · unspecified")).toBeVisible();
 
     await page.goto("/admin/records");
     const depositRow = page.getByRole("row").filter({ hasText: ownerEmail });

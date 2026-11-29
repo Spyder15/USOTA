@@ -62,6 +62,7 @@ export default async function ReferralsPage() {
                     <th>Member</th>
                     <th>Joined</th>
                     <th>Relationship</th>
+                    <th>Verified deposit activity</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -70,6 +71,7 @@ export default async function ReferralsPage() {
                       <td>{member.name}</td>
                       <td>{member.createdAt.toLocaleDateString()}</td>
                       <td>Direct referral</td>
+                      <td>{member.verifiedDepositCount} ledger-recorded deposits</td>
                     </tr>
                   ))}
                 </tbody>
@@ -85,9 +87,11 @@ export default async function ReferralsPage() {
       </section>
 
       <div className="pending-rule-note">
-        Binary placement, left/right legs, matched volume, carry-forward, and
-        referral payout rules are not configured. This view displays direct
-        account relationships only.
+        Verified activity counts include only posted, ledger-backed deposit
+        records and exclude simulations. Deposit amounts and earnings are not
+        shown. This is activity only, not referral income. Binary placement,
+        left/right legs, matched volume, carry-forward, and referral payout
+        rules remain disabled.
       </div>
     </main>
   );

@@ -1,15 +1,20 @@
 import "server-only";
 import { alias } from "drizzle-orm/pg-core";
-import { count, desc, eq, ilike } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   depositRecords,
   auditLogs,
+  binaryPlacements,
+  binaryTreeSettings,
   financialLedgerEntries,
+  investmentAccounts,
   kycSubmissions,
+  ledgerTransactions,
   users,
   withdrawalRecords,
 } from "@/db/schema";
+import { buildReferralTree } from "@/lib/referral-tree";
 
 export async function getAdminOverview() {
   const db = getDb();
@@ -50,6 +55,68 @@ export async function getAdminUsers(search = "") {
   )
     .orderBy(desc(users.createdAt))
     .limit(100);
+}
+
+export async function getAdminReferralRelationships() {
+  const db = getDb();
+  const [accounts, placements, treeSettings, activityRows] = await Promise.all([
+    db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        referralCode: users.referralCode,
+        referredById: users.referredById,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .orderBy(asc(users.createdAt))
+      .limit(2_000),
+    db
+      .select({
+        userId: binaryPlacements.userId,
+        sponsorUserId: binaryPlacements.sponsorUserId,
+        parentUserId: binaryPlacements.parentUserId,
+        leg: binaryPlacements.leg,
+      })
+      .from(binaryPlacements)
+      .orderBy(asc(binaryPlacements.createdAt))
+      .limit(2_000),
+    db.select().from(binaryTreeSettings).limit(1),
+    db
+      .select({
+        userId: investmentAccounts.userId,
+        verifiedDepositCount: count(),
+      })
+      .from(investmentAccounts)
+      .innerJoin(
+        ledgerTransactions,
+        and(
+          eq(
+            ledgerTransactions.id,
+            investmentAccounts.sourceTransactionId,
+          ),
+          eq(ledgerTransactions.eventType, "VERIFIED_DEPOSIT"),
+          eq(ledgerTransactions.status, "POSTED"),
+          eq(ledgerTransactions.sourceType, "deposit_record"),
+        ),
+      )
+      .groupBy(investmentAccounts.userId),
+  ]);
+  const placementsByUser = new Map(placements.map((row) => [row.userId, row]));
+  const verifiedCountsByUser = new Map(
+    activityRows.map((row) => [row.userId, row.verifiedDepositCount]),
+  );
+
+  return {
+    relationships: buildReferralTree(accounts).map((account) => ({
+      ...account,
+      verifiedDepositCount: verifiedCountsByUser.get(account.id) ?? 0,
+      binaryPlacement: placementsByUser.get(account.id) ?? null,
+    })),
+    binaryTreeSettings: treeSettings[0] ?? null,
+    possiblyTruncated: accounts.length === 2_000,
+  };
 }
 
 export async function getAdminKycSubmissions() {

@@ -53,6 +53,9 @@ export default async function AdminRulesPage({
             rule is not treated as active, and approval controls remain gated.
           </p>
         </div>
+        <a className="button button-outline" href="/admin/rules/simulator">
+          View synthetic rule scenarios
+        </a>
       </div>
       {params.notice && (
         <p aria-live="polite" className="notice notice-success">
