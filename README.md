@@ -108,6 +108,8 @@ Registration cannot choose a role. `requireUser`, `requireOperationsUser`, and `
 
 Migration `0008_perpetual_invaders.sql` is additive to the existing database: it adds service-request status/visibility enums, request and immutable event-history tables, operations role authorization, and state/history guards. It does not delete or rewrite historical financial data.
 
+**Deployment status (2026-11-29):** migration `0008` has been applied to local PostgreSQL and production Neon PostgreSQL. Before the production migration, a PostgreSQL 18 custom-format backup was created and verified with `pg_restore --list`; it is retained outside the repository in operator session storage. The production database and deployment are on migration `0008`.
+
 Before deploying a schema migration, take a database backup and verify the target environment. For managed production PostgreSQL, use the provider’s supported backup/snapshot and an approved maintenance window. For local PostgreSQL, a standard backup can be created with:
 
 ```sh
@@ -132,7 +134,9 @@ Browser tests need Playwright Chromium installed and a local migrated PostgreSQL
 
 ## Deployment and unresolved integrations
 
-The existing deployment project is Vercel with Neon PostgreSQL. Git-based automatic deployment has not been connected; deployments are explicit. Before production migration/deployment, confirm production backup, environment variables, support contacts, privacy/terms copy, account provisioning and monitoring.
+The production site is **https://usota.vercel.app**, hosted on Vercel with Neon PostgreSQL. Commit `2902390` (`Transform app into First Flight Fare travel platform`) was deployed to production on 2026-11-29 after the database migration. The deployment was performed explicitly with the Vercel CLI; Git-based automatic deployment is not connected. The Vercel project still uses the internal name `usota`.
+
+The production homepage and login return HTTP 200; unauthenticated client and operations portal requests redirect to login. Payment processing, financial-ledger writes, business-rule approvals, simulated deposits, and KYC document collection were verified disabled in production. Keep these legacy capabilities disabled and out of the travel workflow.
 
 No live flight provider, GDS, reservation system, notification service, file storage, or payment processor is configured. A provider integration requires provider selection and contract/access credentials, endpoint and environment configuration, passenger-data scope, price/availability freshness rules, quote expiry, booking authorization, payment architecture, failure/retry handling, and end-to-end reconciliation. Until those decisions and tests exist, the application must continue to label the flow as an enquiry.
 

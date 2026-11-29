@@ -4,7 +4,7 @@
 
 Migration `0008_perpetual_invaders.sql` is an additive change. It creates travel-service request and immutable event-history tables, adds the `operations` role, and installs status/history constraints. It does not delete or rewrite user, KYC, deposit, investment, ledger or audit records.
 
-The migration has been generated and checked into source control. It has **not** been applied to production. Before applying it to any shared database, the database owner must review the SQL, confirm the target, take and verify a restorable backup, and approve a maintenance window.
+The migration has been generated, checked into source control, and applied to local and production databases on 2026-11-29. Before production application, a PostgreSQL 18 custom-format backup was created and verified with `pg_restore --list`; it is retained outside the repository in operator session storage. For future shared-database migrations, the database owner must review the SQL, confirm the target, take and verify a restorable backup, and approve a maintenance window.
 
 ## Local migration
 
@@ -26,7 +26,7 @@ The migration has been generated and checked into source control. It has **not**
 
 `npm run db:migrate` applies the checked-in migration journal. Never edit the journal to skip an unapplied migration. Never run this procedure against production merely to test local behavior.
 
-## Production rollout
+## Future production rollouts
 
 Use the database provider's approved backup/snapshot and restore process. Verify the backup in an isolated recovery database. Confirm the application release, environment variables, migration-owner credential, runtime database permissions and maintenance plan before applying. Run `npm run db:migrate` only after explicit production approval.
 

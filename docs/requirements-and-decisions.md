@@ -56,4 +56,4 @@ Legacy financial and KYC data are intentionally retained. The rebrand does not a
 
 ## Delivery state
 
-The application and migration code are present in the repository. Migration `0008_perpetual_invaders.sql` is additive and has not been applied to production. Production rollout requires a verified database backup, an approved migration window, production environment review, and explicit deployment approval. See `README.md` for local development and commands and `docs/service-request-recovery.md` for migration recovery guidance.
+Migration `0008_perpetual_invaders.sql` is additive and was applied to local and production databases on 2026-11-29 after a verified production backup. Commit `2902390` is deployed at `https://usota.vercel.app`; production payment, ledger-write, rule-approval, simulated-deposit and KYC-document gates remain disabled. See `README.md` for setup/deployment details and `docs/service-request-recovery.md` for recovery guidance.
