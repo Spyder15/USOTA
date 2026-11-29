@@ -1,0 +1,14 @@
+.git/
+.vercel/
+.next/
+.next-build/
+.next-e2e/
+node_modules/
+out/
+coverage/
+playwright-report/
+test-results/
+.kyc-private/
+.env
+.env.*
+*.tsbuildinfo
