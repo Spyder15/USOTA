@@ -484,7 +484,7 @@ Vitest aliases `@/` to `src/`, `@app/` to `app/`, and `server-only` to the test 
 
 `npm run build` creates the Next.js production build and `npm run start` serves it. The repository currently has **no application Dockerfile, cloud-specific deployment manifest, CI pipeline, production email service, observability/alerting configuration, or production KYC storage adapter**. `compose.yaml` is for the local database only.
 
-The Vercel project `usota` has been created under the personal Vercel team and this local checkout is linked to it. **No production deployment has been made.** At the latest check, the new project's Production environment had no variables configured. Before deploying, add these values in Vercel Project Settings → Environment Variables (Production), without committing them:
+The Vercel project `usota` has been created under the personal Vercel team, configured with the Next.js framework and Node.js 24.x, and this local checkout is linked to it. Its GitHub repository is not connected yet. **No production deployment has been made.** At the latest check, the new project's Production environment had no variables configured. Before deploying, add these values in Vercel Project Settings → Environment Variables (Production), without committing them:
 
 - `DATABASE_URL`: production PostgreSQL connection string with TLS enabled.
 - `AUTH_SECRET`: unique secret of at least 32 characters.
