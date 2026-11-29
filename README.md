@@ -484,6 +484,15 @@ Vitest aliases `@/` to `src/`, `@app/` to `app/`, and `server-only` to the test 
 
 `npm run build` creates the Next.js production build and `npm run start` serves it. The repository currently has **no application Dockerfile, cloud-specific deployment manifest, CI pipeline, production email service, observability/alerting configuration, or production KYC storage adapter**. `compose.yaml` is for the local database only.
 
+The Vercel project `usota` has been created under the personal Vercel team and this local checkout is linked to it. **No production deployment has been made.** At the latest check, the new project's Production environment had no variables configured. Before deploying, add these values in Vercel Project Settings → Environment Variables (Production), without committing them:
+
+- `DATABASE_URL`: production PostgreSQL connection string with TLS enabled.
+- `AUTH_SECRET`: unique secret of at least 32 characters.
+- `BETTER_AUTH_URL`: the final HTTPS production URL for this project.
+- `PII_ENCRYPTION_KEY`: unique base64-encoded 32-byte key.
+
+Keep `PAYMENTS_ENABLED`, `FINANCIAL_LEDGER_WRITES_ENABLED`, and `BUSINESS_RULE_APPROVALS_ENABLED` false. Do not set simulator credentials in production; the code rejects the simulation provider outside development. After configuring the required values, verify their names with `vercel env ls --environment production` and deploy from the linked checkout with `vercel --prod`. The generated local Vercel OIDC credential is stored only in ignored `.env.local`; never commit or share it.
+
 Before any real customer onboarding or funds:
 
 1. Approve the legal entity/jurisdictions, offering terms, disclosures, and lawful handling of identity data.
