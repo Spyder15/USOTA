@@ -1,0 +1,94 @@
+import { getDashboardData } from "@/server/dashboard";
+import { requireUser } from "@/lib/access";
+
+export const dynamic = "force-dynamic";
+
+export default async function ReferralsPage() {
+  const session = await requireUser();
+  const { user, directReferrals, directReferralCount } =
+    await getDashboardData(session.user.id);
+  const referralUrl = new URL("/register", process.env.BETTER_AUTH_URL);
+  referralUrl.searchParams.set("ref", user?.referralCode ?? "");
+
+  return (
+    <main className="portal-main">
+      <div className="portal-page-heading">
+        <div>
+          <span className="section-kicker">Referral overview</span>
+          <h1>Direct referrals</h1>
+          <p>
+            Direct signup attribution is recorded from a referral code. No
+            referral earnings or binary volume are calculated.
+          </p>
+        </div>
+      </div>
+
+      <section aria-label="Referral link" className="portal-panel">
+        <div>
+          <span className="panel-label">Your referral code</span>
+          <h2 className="mono-cell">{user?.referralCode ?? "Unavailable"}</h2>
+          <p>Share the registration link to attribute a direct signup.</p>
+        </div>
+        <div className="referral-link-wrap">
+          <span className="panel-label">Registration link</span>
+          <a className="referral-link" href={referralUrl.toString()}>
+            {referralUrl.toString()}
+          </a>
+        </div>
+      </section>
+
+      <section aria-labelledby="referral-team-title" className="portal-section">
+        <div className="portal-section-heading">
+          <div>
+            <span className="section-kicker">Team structure</span>
+            <h2 id="referral-team-title">Directly referred accounts</h2>
+          </div>
+          <span className="state-pill">{directReferralCount} accounts</span>
+        </div>
+        {directReferrals.length === 0 ? (
+          <div className="empty-state">
+            <strong>No direct referrals yet</strong>
+            <span>
+              Accounts that register with your code will appear here. No
+              accounts or financial activity are generated automatically.
+            </span>
+          </div>
+        ) : (
+          <>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Member</th>
+                    <th>Joined</th>
+                    <th>Relationship</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {directReferrals.map((member) => (
+                    <tr key={member.id}>
+                      <td>{member.name}</td>
+                      <td>{member.createdAt.toLocaleDateString()}</td>
+                      <td>Direct referral</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {directReferralCount > directReferrals.length && (
+              <p className="muted-note">
+                Showing the 200 most recently joined direct referrals.
+              </p>
+            )}
+          </>
+        )}
+      </section>
+
+      <div className="pending-rule-note">
+        Binary placement, left/right legs, matched volume, carry-forward, and
+        referral payout rules are not configured. This view displays direct
+        account relationships only.
+      </div>
+    </main>
+  );
+}

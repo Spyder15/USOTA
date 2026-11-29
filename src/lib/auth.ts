@@ -1,9 +1,11 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { drizzleAdapter, type DB } from "@better-auth/drizzle-adapter";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
+import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { schema } from "@/db/schema";
+import { schema, users } from "@/db/schema";
 import { z } from "zod";
 import { encryptPii, getPiiEncryptionKey } from "@/lib/pii";
 
@@ -19,6 +21,9 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
   }
 
   const trustedOrigin = new URL(baseURL).origin;
+  const isEndToEndTest =
+    process.env.NODE_ENV !== "production" &&
+    process.env.USOTA_E2E_TEST === "true";
   if (process.env.NODE_ENV === "production" && !trustedOrigin.startsWith("https://")) {
     throw new Error("BETTER_AUTH_URL must use HTTPS in production.");
   }
@@ -70,6 +75,17 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
           input: true,
           returned: false,
         },
+        referralCode: {
+          type: "string",
+          required: false,
+          input: true,
+        },
+        referredById: {
+          type: "string",
+          required: false,
+          input: false,
+          returned: false,
+        },
       },
     },
     databaseHooks: {
@@ -82,9 +98,40 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
                 message: "A valid international phone number is required.",
               });
             }
+            let referredById: string | null = null;
+            const suppliedReferralCode =
+              "referralCode" in user && typeof user.referralCode === "string"
+                ? user.referralCode.trim().toUpperCase()
+                : "";
+            if (suppliedReferralCode) {
+              const referralCode = z
+                .string()
+                .min(8)
+                .max(64)
+                .regex(/^[A-Z0-9_-]+$/)
+                .safeParse(suppliedReferralCode);
+              if (!referralCode.success) {
+                throw new APIError("BAD_REQUEST", {
+                  message: "The referral code is invalid.",
+                });
+              }
+              const sponsors = await getDb()
+                .select({ id: users.id })
+                .from(users)
+                .where(eq(users.referralCode, referralCode.data))
+                .limit(1);
+              if (!sponsors[0]) {
+                throw new APIError("BAD_REQUEST", {
+                  message: "The referral code was not found.",
+                });
+              }
+              referredById = sponsors[0].id;
+            }
             return {
               data: {
                 ...user,
+                referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+                referredById,
                 phone: encryptPii(phone.data, getPiiEncryptionKey()),
               },
             };
@@ -92,16 +139,33 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
         },
         update: {
           before: async (user) => {
-            if (!("phone" in user)) {
+            if (!("phone" in user) && !("referralCode" in user)) {
               return;
             }
-            const phone = validatePhone(user.phone);
-            if (!phone.success) {
-              throw new APIError("BAD_REQUEST", {
-                message: "A valid international phone number is required.",
-              });
+            const data = { ...user };
+            if ("phone" in user) {
+              const phone = validatePhone(user.phone);
+              if (!phone.success) {
+                throw new APIError("BAD_REQUEST", {
+                  message: "A valid international phone number is required.",
+                });
+              }
+              data.phone = encryptPii(phone.data, getPiiEncryptionKey());
             }
-            return { data: { ...user, phone: encryptPii(phone.data, getPiiEncryptionKey()) } };
+            if ("referralCode" in user) {
+              if (!user.id) {
+                throw new APIError("BAD_REQUEST", {
+                  message: "The referral code cannot be changed.",
+                });
+              }
+              const existing = await getDb()
+                .select({ referralCode: users.referralCode })
+                .from(users)
+                .where(eq(users.id, user.id))
+                .limit(1);
+              data.referralCode = existing[0]?.referralCode;
+            }
+            return { data };
           },
         },
       },
@@ -113,8 +177,16 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
     rateLimit: {
       enabled: true,
       window: 60,
-      max: 10,
-      storage: "database",
+      max: isEndToEndTest ? 1000 : 10,
+      storage: isEndToEndTest ? "memory" : "database",
+      ...(isEndToEndTest
+        ? {
+            customRules: {
+              "/sign-in/email": { window: 60, max: 1000 },
+              "/sign-up/email": { window: 60, max: 1000 },
+            },
+          }
+        : {}),
     },
     advanced: {
       useSecureCookies: process.env.NODE_ENV === "production",

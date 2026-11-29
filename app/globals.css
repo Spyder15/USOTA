@@ -983,6 +983,7 @@ h2 {
 }
 
 .portal-form input,
+.portal-form select,
 .search-form input,
 .review-form input {
   width: 100%;
@@ -997,6 +998,7 @@ h2 {
 }
 
 .portal-form input:focus,
+.portal-form select:focus,
 .search-form input:focus,
 .review-form input:focus {
   border-color: var(--green);
@@ -1022,7 +1024,7 @@ h2 {
 
 .portal-submit:disabled,
 .button:disabled {
-  cursor: wait;
+  cursor: not-allowed;
   opacity: 0.65;
 }
 
@@ -1249,6 +1251,30 @@ h2 {
   font-size: 9px;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.rule-status-pending_clarification {
+  background: #fff6db;
+  color: #80621b;
+}
+
+.rule-status-disabled_pending_approval {
+  background: #f3eeee;
+  color: #81514e;
+}
+
+.referral-link-wrap {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+
+.referral-link {
+  max-width: 460px;
+  overflow-wrap: anywhere;
+  color: var(--green-dark);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .summary-grid {
@@ -1529,6 +1555,17 @@ tbody tr:last-child td {
     width: min(100% - 40px, 620px);
   }
 
+  .portal-header {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 0;
+  }
+
+  .portal-nav {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
   .admin-stats {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -1569,6 +1606,7 @@ tbody tr:last-child td {
 
   .portal-header {
     min-height: 66px;
+    justify-content: space-between;
   }
 
   .portal-identity {
@@ -1579,12 +1617,15 @@ tbody tr:last-child td {
   }
 
   .portal-nav {
-    gap: 8px;
-    font-size: 9px;
-  }
-
-  .portal-nav a:nth-child(n + 3) {
-    display: none;
+    order: 3;
+    flex-basis: 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 18px;
+    overflow-x: auto;
+    padding: 5px 0 3px;
+    font-size: 11px;
+    white-space: nowrap;
   }
 
   .portal-page-heading,

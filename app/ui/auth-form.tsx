@@ -5,12 +5,17 @@ import { useRouter } from "next/navigation";
 
 type AuthFormProps = {
   mode: "login" | "register";
+  initialReferralCode?: string;
 };
 
-export function AuthForm({ mode }: AuthFormProps) {
+export function AuthForm({
+  mode,
+  initialReferralCode = "",
+}: AuthFormProps) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [referralCode, setReferralCode] = useState(initialReferralCode);
   const isRegister = mode === "register";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -36,6 +41,9 @@ export function AuthForm({ mode }: AuthFormProps) {
                   email,
                   password,
                   phone: String(formData.get("phone") ?? "").trim(),
+                  ...(referralCode.trim()
+                    ? { referralCode: referralCode.trim().toUpperCase() }
+                    : {}),
                 }
               : { email, password },
           ),
@@ -87,6 +95,22 @@ export function AuthForm({ mode }: AuthFormProps) {
             type="tel"
           />
           <span className="field-note">Use international format, including country code.</span>
+        </label>
+      )}
+      {isRegister && (
+        <label>
+          Referral code (optional)
+          <input
+            autoCapitalize="characters"
+            autoComplete="off"
+            maxLength={64}
+            name="referralCode"
+            onChange={(event) => setReferralCode(event.currentTarget.value)}
+            value={referralCode}
+          />
+          <span className="field-note">
+            This records direct signup attribution only; it does not calculate earnings.
+          </span>
         </label>
       )}
       <label>

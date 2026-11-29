@@ -11,9 +11,20 @@ import {
   accounts,
   businessRules,
   depositRecords,
+  depositRequestEvents,
+  depositRequests,
+  auditLogs,
+  binaryPlacements,
+  binaryTreeSettings,
   financialLedgerEntries,
+  investmentAccountEvents,
+  investmentAccounts,
+  ledgerAccounts,
+  ledgerPostings,
+  ledgerTransactions,
   rateLimit,
   sessions,
+  simulatedDepositEvents,
   users,
 } from "./schema";
 
@@ -44,6 +55,282 @@ async function requestAuth(
       ...(body ? { body: JSON.stringify(body) } : {}),
     }),
   );
+}
+
+async function createVerifiedDepositEvent(input: {
+  idempotencyKey?: string;
+  sourceAmount?: string;
+  postingAmount?: string;
+}) {
+  const userId = randomUUID();
+  const depositId = randomUUID();
+  const transactionId = randomUUID();
+  const tokenIdentity = {
+    assetCode: "USDT",
+    tokenDecimals: 6,
+    network: "synthetic-network",
+    tokenContract: "synthetic-token-contract",
+  };
+  const amount = input.sourceAmount ?? "1000000";
+  const postingAmount = input.postingAmount ?? amount;
+  const platformAccountId = randomUUID();
+  const memberAccountId = randomUUID();
+  const investmentAccountId = randomUUID();
+
+  const result = await db.transaction(async (tx) => {
+    await tx.insert(users).values({
+      id: userId,
+      name: "Synthetic Double Entry Member",
+      email: `double-entry-${userId}@usota.test`,
+      referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+    });
+    await tx.insert(depositRecords).values({
+      id: depositId,
+      userId,
+      amountBaseUnits: amount,
+      ...tokenIdentity,
+      transactionHash: `synthetic-chain-hash-${depositId}`,
+      senderAddress: "synthetic-sender",
+      receiverAddress: "synthetic-receiver",
+      status: "CONFIRMED",
+    });
+    const inserted = await tx
+      .insert(ledgerTransactions)
+      .values({
+        id: transactionId,
+        eventType: "VERIFIED_DEPOSIT",
+        idempotencyKey: input.idempotencyKey ?? `deposit:${depositId}`,
+        sourceType: "deposit_record",
+        sourceId: depositId,
+        reason: "Synthetic integration test posting",
+        createdBy: userId,
+        verifiedBy: userId,
+        verifiedAt: new Date(),
+      })
+      .onConflictDoNothing()
+      .returning({ id: ledgerTransactions.id });
+    if (!inserted[0]) {
+      return "DUPLICATE";
+    }
+
+    await tx.insert(ledgerAccounts).values([
+      {
+        id: platformAccountId,
+        code: `test-platform:${platformAccountId}`,
+        label: "Synthetic test custody",
+        accountType: "ASSET",
+        ownerUserId: null,
+        ...tokenIdentity,
+      },
+      {
+        id: memberAccountId,
+        code: `test-member:${memberAccountId}`,
+        label: "Synthetic member principal",
+        accountType: "LIABILITY",
+        ownerUserId: userId,
+        ...tokenIdentity,
+      },
+    ]);
+    await tx.insert(ledgerPostings).values([
+      {
+        id: randomUUID(),
+        transactionId,
+        accountId: platformAccountId,
+        direction: "DEBIT",
+        amountBaseUnits: postingAmount,
+        ...tokenIdentity,
+      },
+      {
+        id: randomUUID(),
+        transactionId,
+        accountId: memberAccountId,
+        direction: "CREDIT",
+        amountBaseUnits: postingAmount,
+        ...tokenIdentity,
+      },
+    ]);
+    await tx.insert(investmentAccounts).values({
+      id: investmentAccountId,
+      userId,
+      phase: "FOUNDING",
+      principalBaseUnits: postingAmount,
+      sourceTransactionId: transactionId,
+      status: "PENDING_RULES",
+      ...tokenIdentity,
+    });
+    await tx.insert(investmentAccountEvents).values({
+      id: randomUUID(),
+      investmentAccountId,
+      action: "CREATED",
+      status: "PENDING_RULES",
+      actorUserId: userId,
+      reason: "Synthetic account creation event",
+    });
+    return "POSTED";
+  });
+  return { userId, depositId, transactionId, result };
+}
+
+async function createPendingSimulationRequest() {
+  const userId = randomUUID();
+  const requestId = randomUUID();
+  await db.transaction(async (tx) => {
+    await tx.insert(users).values({
+      id: userId,
+      name: "Synthetic Deposit Request Member",
+      email: `simulation-${userId}@usota.test`,
+      referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+    });
+    await tx.insert(depositRequests).values({
+      id: requestId,
+      userId,
+      amountBaseUnits: "1250000",
+      simulationDecimals: 6,
+      assetCode: "USDT",
+      status: "REQUESTED",
+      simulationOnly: true,
+    });
+    await tx.insert(depositRequestEvents).values({
+      id: randomUUID(),
+      depositRequestId: requestId,
+      eventType: "REQUEST_CREATED",
+      fromStatus: null,
+      toStatus: "REQUESTED",
+      actorUserId: userId,
+      reason: "Synthetic simulation request created.",
+    });
+    await tx.update(depositRequests)
+      .set({ status: "PENDING_VERIFICATION" })
+      .where(eq(depositRequests.id, requestId));
+    await tx.insert(depositRequestEvents).values({
+      id: randomUUID(),
+      depositRequestId: requestId,
+      eventType: "SIMULATED_VERIFICATION_QUEUED",
+      fromStatus: "REQUESTED",
+      toStatus: "PENDING_VERIFICATION",
+      actorUserId: userId,
+      reason: "Synthetic simulation request queued.",
+    });
+  });
+  return { userId, requestId };
+}
+
+async function postSimulatedLedgerRecord(input: {
+  userId: string;
+  requestId: string;
+  providerEventId?: string;
+  amountBaseUnits?: string;
+  network?: string;
+  tokenContract?: string;
+  postingAmount?: string;
+}) {
+  const providerEventId = input.providerEventId ?? randomUUID();
+  const transactionHash = `SIMULATED-${providerEventId}`;
+  const transactionId = randomUUID();
+  const platformAccountId = randomUUID();
+  const memberAccountId = randomUUID();
+  const tokenIdentity = {
+    assetCode: "USDT",
+    tokenDecimals: 6,
+    network: input.network ?? "SIMULATION_ONLY",
+    tokenContract: input.tokenContract ?? "SYNTHETIC_USDT_NO_VALUE",
+  };
+  return db.transaction(async (tx) => {
+    const request = await tx
+      .select()
+      .from(depositRequests)
+      .where(eq(depositRequests.id, input.requestId))
+      .for("update")
+      .limit(1);
+    if (request[0]?.status === "VERIFIED") {
+      return "ALREADY_VERIFIED" as const;
+    }
+    const amountBaseUnits = input.amountBaseUnits ?? "1250000";
+    const insertedEvent = await tx
+      .insert(simulatedDepositEvents)
+      .values({
+        id: randomUUID(),
+        depositRequestId: input.requestId,
+        providerEventId,
+        transactionHash,
+        amountBaseUnits,
+        ...tokenIdentity,
+        senderAddress: "SIMULATED_SENDER",
+        receiverAddress: "SIMULATED_RECEIVER",
+        signature: "synthetic-test-signature",
+        signatureVerified: true,
+        result: "ACCEPTED",
+        resultReason: "Authenticated by the synthetic integration harness.",
+      })
+      .onConflictDoNothing()
+      .returning({ id: simulatedDepositEvents.id });
+    if (!insertedEvent[0]) {
+      return "DUPLICATE" as const;
+    }
+    await tx.insert(ledgerTransactions).values({
+      id: transactionId,
+      eventType: "SIMULATED_DEPOSIT",
+      status: "POSTED",
+      idempotencyKey: `simulated-deposit:${providerEventId}`,
+      sourceType: "simulated_deposit_request",
+      sourceId: input.requestId,
+      reason: "Synthetic integration test ledger posting.",
+      createdBy: input.userId,
+      verifiedBy: input.userId,
+      verifiedAt: new Date(),
+    });
+    await tx.insert(ledgerAccounts).values([
+      {
+        id: platformAccountId,
+        code: `sim-test-custody:${platformAccountId}`,
+        label: "Simulation test custody",
+        accountType: "ASSET",
+        ownerUserId: null,
+        ...tokenIdentity,
+      },
+      {
+        id: memberAccountId,
+        code: `sim-test-member:${memberAccountId}`,
+        label: "Simulation test member",
+        accountType: "LIABILITY",
+        ownerUserId: input.userId,
+        ...tokenIdentity,
+      },
+    ]);
+    const postingAmount = input.postingAmount ?? amountBaseUnits;
+    await tx.insert(ledgerPostings).values([
+      {
+        id: randomUUID(),
+        transactionId,
+        accountId: platformAccountId,
+        direction: "DEBIT",
+        amountBaseUnits: postingAmount,
+        ...tokenIdentity,
+      },
+      {
+        id: randomUUID(),
+        transactionId,
+        accountId: memberAccountId,
+        direction: "CREDIT",
+        amountBaseUnits: postingAmount,
+        ...tokenIdentity,
+      },
+    ]);
+    await tx.update(depositRequests)
+      .set({ status: "VERIFIED", ledgerTransactionId: transactionId })
+      .where(eq(depositRequests.id, input.requestId));
+    await tx.insert(depositRequestEvents).values({
+      id: randomUUID(),
+      depositRequestId: input.requestId,
+      eventType: "SIMULATED_EVENT_VERIFIED",
+      fromStatus: "PENDING_VERIFICATION",
+      toStatus: "VERIFIED",
+      actorUserId: input.userId,
+      providerEventId,
+      reason: "Synthetic event accepted and balanced ledger row recorded.",
+    });
+    return "VERIFIED_AND_RECORDED" as const;
+  });
 }
 
 beforeAll(async () => {
@@ -84,6 +371,7 @@ describe("PostgreSQL schema and auth integration", () => {
       email,
       password,
       phone: "+15555550199",
+      role: "admin",
     });
 
     expect(signup.status).toBe(200);
@@ -97,7 +385,11 @@ describe("PostgreSQL schema and auth integration", () => {
     }
 
     const storedPassword = await db
-      .select({ password: accounts.password, phone: users.phone })
+      .select({
+        password: accounts.password,
+        phone: users.phone,
+        role: users.role,
+      })
       .from(accounts)
       .innerJoin(users, eq(accounts.userId, users.id))
       .where(eq(accounts.userId, userId))
@@ -107,6 +399,7 @@ describe("PostgreSQL schema and auth integration", () => {
     expect(storedPassword[0]?.password).not.toContain(password);
     expect(storedPassword[0]?.phone).not.toContain("+15555550199");
     expect(storedPassword[0]?.phone).toMatch(/^v1\./);
+    expect(storedPassword[0]?.role).toBe("user");
     const storedRateLimits = await db.select({ id: rateLimit.id }).from(rateLimit);
     expect(storedRateLimits.length).toBeGreaterThan(0);
 
@@ -185,6 +478,7 @@ describe("PostgreSQL schema and auth integration", () => {
       id: userId,
       name: "Synthetic Ledger Test",
       email: `ledger-${userId}@usota.test`,
+      referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
     });
 
     const record = {
@@ -253,5 +547,304 @@ describe("PostgreSQL schema and auth integration", () => {
     });
     const rows = await db.select().from(businessRules);
     expect(rows.some((rule) => rule.status === "PENDING_CLARIFICATION")).toBe(true);
+  });
+
+  it("enforces balanced double entry, verified-source matching, and append-only history", async () => {
+    const event = await createVerifiedDepositEvent({});
+    const entries = await db
+      .select()
+      .from(ledgerPostings)
+      .where(eq(ledgerPostings.transactionId, event.transactionId));
+    expect(entries).toHaveLength(2);
+    expect(entries[0]?.amountBaseUnits).toBe(entries[1]?.amountBaseUnits);
+
+    await expect(
+      db
+        .update(ledgerPostings)
+        .set({ amountBaseUnits: "1" })
+        .where(eq(ledgerPostings.transactionId, event.transactionId)),
+    ).rejects.toThrow();
+    await expect(
+      db
+        .delete(ledgerTransactions)
+        .where(eq(ledgerTransactions.id, event.transactionId)),
+    ).rejects.toThrow();
+    await expect(
+      db
+        .update(depositRecords)
+        .set({ amountBaseUnits: "2" })
+        .where(eq(depositRecords.id, event.depositId)),
+    ).rejects.toThrow();
+  });
+
+  it("rejects a balanced deposit posting if it does not match the confirmed source amount", async () => {
+    await expect(
+      createVerifiedDepositEvent({
+        sourceAmount: "1000000",
+        postingAmount: "999999",
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("records accepted simulation events as a balanced, simulation-only ledger transaction", async () => {
+    const request = await createPendingSimulationRequest();
+    const result = await postSimulatedLedgerRecord(request);
+    expect(result).toBe("VERIFIED_AND_RECORDED");
+
+    const storedRequest = await db
+      .select()
+      .from(depositRequests)
+      .where(eq(depositRequests.id, request.requestId))
+      .limit(1);
+    expect(storedRequest[0]?.status).toBe("VERIFIED");
+    expect(storedRequest[0]?.ledgerTransactionId).toBeTruthy();
+
+    const transaction = await db
+      .select()
+      .from(ledgerTransactions)
+      .where(eq(ledgerTransactions.id, storedRequest[0]!.ledgerTransactionId!))
+      .limit(1);
+    expect(transaction[0]?.eventType).toBe("SIMULATED_DEPOSIT");
+    expect(transaction[0]?.sourceType).toBe("simulated_deposit_request");
+
+    const postings = await db
+      .select()
+      .from(ledgerPostings)
+      .where(eq(ledgerPostings.transactionId, transaction[0]!.id));
+    expect(postings).toHaveLength(2);
+    expect(postings.map((posting) => posting.direction).sort()).toEqual([
+      "CREDIT",
+      "DEBIT",
+    ]);
+    expect(postings[0]?.amountBaseUnits).toBe("1250000");
+    expect(postings[1]?.amountBaseUnits).toBe("1250000");
+    expect(postings.every((posting) =>
+      posting.network === "SIMULATION_ONLY" &&
+      posting.tokenContract === "SYNTHETIC_USDT_NO_VALUE"
+    )).toBe(true);
+
+    const history = await db
+      .select()
+      .from(depositRequestEvents)
+      .where(eq(depositRequestEvents.depositRequestId, request.requestId));
+    expect(history.map((event) => event.toStatus)).toContain("VERIFIED");
+    await expect(
+      db
+        .delete(depositRequestEvents)
+        .where(eq(depositRequestEvents.depositRequestId, request.requestId)),
+    ).rejects.toThrow();
+  });
+
+  it.each([
+    ["incorrect amount", { amountBaseUnits: "1250001" }],
+    ["wrong network", { network: "UNAPPROVED_NETWORK" }],
+    ["wrong token identifier", { tokenContract: "UNAPPROVED_TOKEN" }],
+  ])("rejects a simulation ledger source with %s", async (_label, payload) => {
+    const request = await createPendingSimulationRequest();
+    await expect(
+      postSimulatedLedgerRecord({ ...request, ...payload }),
+    ).rejects.toThrow();
+
+    const storedRequest = await db
+      .select()
+      .from(depositRequests)
+      .where(eq(depositRequests.id, request.requestId))
+      .limit(1);
+    expect(storedRequest[0]?.status).toBe("PENDING_VERIFICATION");
+    expect(storedRequest[0]?.ledgerTransactionId).toBeNull();
+    const transactions = await db
+      .select({ value: count() })
+      .from(ledgerTransactions)
+      .where(eq(ledgerTransactions.sourceId, request.requestId));
+    expect(transactions[0]?.value).toBe(0);
+    const events = await db
+      .select({ value: count() })
+      .from(simulatedDepositEvents)
+      .where(eq(simulatedDepositEvents.depositRequestId, request.requestId));
+    expect(events[0]?.value).toBe(0);
+  });
+
+  it("rolls back accepted event and ledger rows when a database posting fails", async () => {
+    const request = await createPendingSimulationRequest();
+    await expect(
+      postSimulatedLedgerRecord({ ...request, postingAmount: "0" }),
+    ).rejects.toThrow();
+
+    const requests = await db
+      .select()
+      .from(depositRequests)
+      .where(eq(depositRequests.id, request.requestId))
+      .limit(1);
+    expect(requests[0]?.status).toBe("PENDING_VERIFICATION");
+    const acceptedEvents = await db
+      .select({ value: count() })
+      .from(simulatedDepositEvents)
+      .where(eq(simulatedDepositEvents.depositRequestId, request.requestId));
+    expect(acceptedEvents[0]?.value).toBe(0);
+    const transactions = await db
+      .select({ value: count() })
+      .from(ledgerTransactions)
+      .where(eq(ledgerTransactions.sourceId, request.requestId));
+    expect(transactions[0]?.value).toBe(0);
+  });
+
+  it("serializes concurrent processing and makes event replays idempotent", async () => {
+    const request = await createPendingSimulationRequest();
+    const providerEventId = randomUUID();
+    const results = await Promise.all([
+      postSimulatedLedgerRecord({ ...request, providerEventId }),
+      postSimulatedLedgerRecord({ ...request, providerEventId }),
+    ]);
+    expect(results.sort()).toEqual([
+      "ALREADY_VERIFIED",
+      "VERIFIED_AND_RECORDED",
+    ]);
+    expect(
+      await postSimulatedLedgerRecord({ ...request, providerEventId }),
+    ).toBe("ALREADY_VERIFIED");
+
+    const transactions = await db
+      .select({ value: count() })
+      .from(ledgerTransactions)
+      .where(eq(ledgerTransactions.sourceId, request.requestId));
+    const events = await db
+      .select({ value: count() })
+      .from(simulatedDepositEvents)
+      .where(eq(simulatedDepositEvents.depositRequestId, request.requestId));
+    expect(transactions[0]?.value).toBe(1);
+    expect(events[0]?.value).toBe(1);
+  });
+
+  it("routes rejected synthetic events to review without ledger posting", async () => {
+    const request = await createPendingSimulationRequest();
+    await db.transaction(async (tx) => {
+      const providerEventId = randomUUID();
+      await tx.insert(simulatedDepositEvents).values({
+        id: randomUUID(),
+        depositRequestId: request.requestId,
+        providerEventId,
+        transactionHash: `SIMULATED-${providerEventId}`,
+        amountBaseUnits: "1250001",
+        assetCode: "USDT",
+        tokenDecimals: 6,
+        network: "SIMULATION_ONLY",
+        tokenContract: "SYNTHETIC_USDT_NO_VALUE",
+        senderAddress: "SIMULATED_SENDER",
+        receiverAddress: "SIMULATED_RECEIVER",
+        signature: "synthetic-test-signature",
+        signatureVerified: true,
+        result: "REJECTED",
+        resultReason: "Synthetic amount did not match the request.",
+      });
+      await tx.update(depositRequests)
+        .set({ status: "UNDER_REVIEW" })
+        .where(eq(depositRequests.id, request.requestId));
+      await tx.insert(depositRequestEvents).values({
+        id: randomUUID(),
+        depositRequestId: request.requestId,
+        eventType: "SIMULATED_EVENT_REJECTED",
+        fromStatus: "PENDING_VERIFICATION",
+        toStatus: "UNDER_REVIEW",
+        actorUserId: request.userId,
+        providerEventId,
+        reason: "Synthetic amount did not match the request; review required.",
+      });
+    });
+
+    const storedRequest = await db
+      .select()
+      .from(depositRequests)
+      .where(eq(depositRequests.id, request.requestId))
+      .limit(1);
+    expect(storedRequest[0]?.status).toBe("UNDER_REVIEW");
+    expect(storedRequest[0]?.ledgerTransactionId).toBeNull();
+    const transactions = await db
+      .select({ value: count() })
+      .from(ledgerTransactions)
+      .where(eq(ledgerTransactions.sourceId, request.requestId));
+    expect(transactions[0]?.value).toBe(0);
+  });
+
+  it("prevents duplicate ledger events under concurrent idempotency-key use", async () => {
+    const idempotencyKey = `concurrent-${randomUUID()}`;
+    const results = await Promise.allSettled([
+      createVerifiedDepositEvent({ idempotencyKey }),
+      createVerifiedDepositEvent({ idempotencyKey }),
+    ]);
+    const successful = results.filter(
+      (result) => result.status === "fulfilled" && result.value.result === "POSTED",
+    );
+    const duplicates = results.filter(
+      (result) => result.status === "fulfilled" && result.value.result === "DUPLICATE",
+    );
+    expect(successful).toHaveLength(1);
+    expect(duplicates).toHaveLength(1);
+  });
+
+  it("keeps binary placement disabled and blocks direct placement records", async () => {
+    const settings = await db.select().from(binaryTreeSettings).limit(1);
+    expect(settings[0]?.placementEnabled).toBe(false);
+    expect(settings[0]?.volumeCalculationsEnabled).toBe(false);
+
+    const userId = randomUUID();
+    const sponsorId = randomUUID();
+    const parentId = randomUUID();
+    await db.insert(users).values([
+      {
+        id: userId,
+        name: "Synthetic Binary Member",
+        email: `binary-${userId}@usota.test`,
+        referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+      },
+      {
+        id: sponsorId,
+        name: "Synthetic Binary Sponsor",
+        email: `binary-${sponsorId}@usota.test`,
+        referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+      },
+      {
+        id: parentId,
+        name: "Synthetic Binary Parent",
+        email: `binary-${parentId}@usota.test`,
+        referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+      },
+    ]);
+    await expect(
+      db.insert(binaryPlacements).values({
+        id: randomUUID(),
+        userId,
+        sponsorUserId: sponsorId,
+        parentUserId: parentId,
+        leg: "LEFT",
+        createdBy: sponsorId,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("keeps immutable audit history without blocking account deletion", async () => {
+    const userId = randomUUID();
+    const auditId = randomUUID();
+    await db.insert(users).values({
+      id: userId,
+      name: "Synthetic Retention Test",
+      email: `retention-${userId}@usota.test`,
+      referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
+    });
+    await db.insert(auditLogs).values({
+      id: auditId,
+      actorUserId: userId,
+      action: "SYNTHETIC_RETENTION_TEST",
+      targetType: "test",
+      targetId: userId,
+    });
+
+    await db.delete(users).where(eq(users.id, userId));
+
+    const retained = await db
+      .select({ actorUserId: auditLogs.actorUserId })
+      .from(auditLogs)
+      .where(eq(auditLogs.id, auditId))
+      .limit(1);
+    expect(retained[0]?.actorUserId).toBe(userId);
   });
 });

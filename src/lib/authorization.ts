@@ -2,6 +2,20 @@ export function isAdminRole(role: string | null | undefined): boolean {
   return role === "admin";
 }
 
+export function canPostFinancialLedger(
+  actorRole: string | null | undefined,
+): boolean {
+  return isAdminRole(actorRole);
+}
+
+export function canApproveBusinessRule(
+  actorId: string,
+  proposerId: string,
+  approvalsEnabled: boolean,
+): boolean {
+  return approvalsEnabled && actorId !== proposerId;
+}
+
 export function canManageAccount(
   actorRole: string | null | undefined,
   actorId: string,

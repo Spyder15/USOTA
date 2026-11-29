@@ -7,6 +7,8 @@ export default defineConfig([
   ...nextTypescript,
   globalIgnores([
     ".next/**",
+    ".next-e2e/**",
+    ".next-build/**",
     "node_modules/**",
     "src/db/migrations/meta/**",
     "coverage/**",

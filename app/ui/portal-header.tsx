@@ -20,10 +20,17 @@ export function PortalHeader({ name, admin = false }: PortalHeaderProps) {
             <Link href="/admin/users">Users</Link>
             <Link href="/admin/kyc">KYC</Link>
             <Link href="/admin/records">Records</Link>
+            <Link href="/admin/deposits">Deposit simulation</Link>
+            <Link href="/admin/ledger">Ledger & audit</Link>
+            <Link href="/admin/rules">Business rules</Link>
           </>
         ) : (
           <>
             <Link href="/dashboard">Overview</Link>
+            <Link href="/dashboard/investments">Investments</Link>
+            <Link href="/dashboard/deposits">Deposits</Link>
+            <Link href="/dashboard/activity">Activity</Link>
+            <Link href="/dashboard/referrals">Referrals</Link>
             <Link href="/dashboard/kyc">KYC</Link>
           </>
         )}

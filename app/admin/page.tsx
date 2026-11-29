@@ -45,6 +45,16 @@ export default async function AdminPage() {
           <strong>Deposit & withdrawal records</strong>
           <span>Review existing records without fabricating chain confirmations or payouts.</span>
         </Link>
+        <Link className="admin-tool" href="/admin/ledger">
+          <span className="section-kicker">Audit</span>
+          <strong>Financial ledger & audit history</strong>
+          <span>Read persisted ledger entries and traceable admin actions.</span>
+        </Link>
+        <Link className="admin-tool" href="/admin/rules">
+          <span className="section-kicker">Configuration</span>
+          <strong>Business-rule status</strong>
+          <span>See confirmed, pending, and disabled rules without activating them.</span>
+        </Link>
       </section>
       <div className="pending-rule-note">
         Real deposits, withdrawal approvals, payouts, and financial rule

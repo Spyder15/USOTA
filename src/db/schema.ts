@@ -2,6 +2,7 @@ import {
   boolean,
   bigint,
   check,
+  type AnyPgColumn,
   index,
   integer,
   jsonb,
@@ -47,6 +48,20 @@ export const depositStatusEnum = pgEnum("deposit_status", [
   "UNDER_REVIEW",
 ]);
 
+export const depositRequestStatusEnum = pgEnum("deposit_request_status", [
+  "REQUESTED",
+  "PENDING_VERIFICATION",
+  "UNDER_REVIEW",
+  "VERIFIED",
+  "REJECTED",
+  "CANCELLED",
+]);
+
+export const simulatedDepositEventResultEnum = pgEnum(
+  "simulated_deposit_event_result",
+  ["ACCEPTED", "REJECTED", "CONFLICT"],
+);
+
 export const withdrawalStatusEnum = pgEnum("withdrawal_status", [
   "REQUESTED",
   "UNDER_REVIEW",
@@ -70,6 +85,47 @@ export const ledgerEntryStatusEnum = pgEnum("ledger_entry_status", [
   "REVERSED",
 ]);
 
+export const investmentPhaseEnum = pgEnum("investment_phase", [
+  "FOUNDING",
+  "CROWDFUNDING",
+]);
+
+export const investmentAccountStatusEnum = pgEnum(
+  "investment_account_status",
+  ["PENDING_RULES", "ACTIVE", "CLOSED"],
+);
+
+export const ledgerAccountTypeEnum = pgEnum("ledger_account_type", [
+  "ASSET",
+  "LIABILITY",
+  "EQUITY",
+  "REVENUE",
+  "EXPENSE",
+]);
+
+export const ledgerDirectionEnum = pgEnum("ledger_direction", [
+  "DEBIT",
+  "CREDIT",
+]);
+
+export const ledgerTransactionTypeEnum = pgEnum("ledger_transaction_type", [
+  "VERIFIED_DEPOSIT",
+  "SIMULATED_DEPOSIT",
+  "MANUAL_ADJUSTMENT",
+  "REVERSAL",
+]);
+
+export const ledgerTransactionStatusEnum = pgEnum("ledger_transaction_status", [
+  "POSTED",
+]);
+
+export const binaryLegEnum = pgEnum("binary_leg", ["LEFT", "RIGHT"]);
+
+export const businessRuleDecisionEnum = pgEnum("business_rule_decision", [
+  "APPROVED",
+  "REJECTED",
+]);
+
 export const users = pgTable(
   "user",
   {
@@ -79,6 +135,11 @@ export const users = pgTable(
     emailVerified: boolean("emailVerified").notNull().default(false),
     image: text("image"),
     role: text("role").notNull().default("user"),
+    referralCode: text("referral_code").notNull().unique(),
+    referredById: text("referred_by_id").references(
+      (): AnyPgColumn => users.id,
+      { onDelete: "set null" },
+    ),
     accountStatus: accountStatusEnum("account_status")
       .notNull()
       .default("ACTIVE"),
@@ -94,6 +155,7 @@ export const users = pgTable(
   (table) => [
     check("user_role_valid", sql`${table.role} in ('user', 'admin')`),
     index("user_created_at_idx").on(table.createdAt),
+    index("user_referred_by_idx").on(table.referredById),
   ],
 );
 
@@ -352,6 +414,305 @@ export const financialLedgerEntries = pgTable(
   ],
 );
 
+export const ledgerAccounts = pgTable(
+  "ledger_accounts",
+  {
+    id: text("id").primaryKey(),
+    code: text("code").notNull().unique(),
+    label: text("label").notNull(),
+    accountType: ledgerAccountTypeEnum("account_type").notNull(),
+    ownerUserId: text("owner_user_id").references(() => users.id, {
+      onDelete: "restrict",
+    }),
+    assetCode: text("asset_code").notNull(),
+    tokenDecimals: integer("token_decimals").notNull(),
+    network: text("network").notNull(),
+    tokenContract: text("token_contract").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "ledger_account_decimals_valid",
+      sql`${table.tokenDecimals} between 0 and 36`,
+    ),
+    index("ledger_accounts_owner_idx").on(table.ownerUserId, table.createdAt),
+  ],
+);
+
+export const ledgerTransactions = pgTable(
+  "ledger_transactions",
+  {
+    id: text("id").primaryKey(),
+    eventType: ledgerTransactionTypeEnum("event_type").notNull(),
+    status: ledgerTransactionStatusEnum("status").notNull().default("POSTED"),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    sourceType: text("source_type"),
+    sourceId: text("source_id"),
+    reason: text("reason").notNull(),
+    createdBy: text("created_by").notNull(),
+    verifiedBy: text("verified_by").notNull(),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("ledger_transaction_reason_required", sql`length(${table.reason}) >= 10`),
+    uniqueIndex("ledger_transaction_source_unique")
+      .on(table.sourceType, table.sourceId)
+      .where(sql`${table.sourceType} IS NOT NULL AND ${table.sourceId} IS NOT NULL`),
+    index("ledger_transaction_created_idx").on(table.createdAt),
+    index("ledger_transaction_event_idx").on(table.eventType, table.createdAt),
+  ],
+);
+
+export const depositRequests = pgTable(
+  "deposit_requests",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    amountBaseUnits: numeric("amount_base_units", {
+      precision: 78,
+      scale: 0,
+    }).notNull(),
+    simulationDecimals: integer("simulation_decimals").notNull().default(6),
+    assetCode: text("asset_code").notNull().default("USDT"),
+    status: depositRequestStatusEnum("status").notNull().default("REQUESTED"),
+    simulationOnly: boolean("simulation_only").notNull().default(true),
+    ledgerTransactionId: text("ledger_transaction_id")
+      .unique()
+      .references(() => ledgerTransactions.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("deposit_request_amount_positive", sql`${table.amountBaseUnits} > 0`),
+    check("deposit_request_simulation_decimals", sql`${table.simulationDecimals} = 6`),
+    check("deposit_request_simulation_only", sql`${table.simulationOnly} = true`),
+    check(
+      "deposit_request_ledger_only_when_verified",
+      sql`${table.ledgerTransactionId} IS NULL OR ${table.status} = 'VERIFIED'`,
+    ),
+    index("deposit_requests_user_created_idx").on(table.userId, table.createdAt),
+    index("deposit_requests_status_created_idx").on(table.status, table.createdAt),
+  ],
+);
+
+export const simulatedDepositEvents = pgTable(
+  "simulated_deposit_events",
+  {
+    id: text("id").primaryKey(),
+    depositRequestId: text("deposit_request_id")
+      .notNull()
+      .references(() => depositRequests.id, { onDelete: "restrict" }),
+    providerEventId: text("provider_event_id").notNull().unique(),
+    transactionHash: text("transaction_hash").notNull().unique(),
+    amountBaseUnits: numeric("amount_base_units", {
+      precision: 78,
+      scale: 0,
+    }).notNull(),
+    assetCode: text("asset_code").notNull(),
+    tokenDecimals: integer("token_decimals").notNull(),
+    network: text("network").notNull(),
+    tokenContract: text("token_contract").notNull(),
+    senderAddress: text("sender_address").notNull(),
+    receiverAddress: text("receiver_address").notNull(),
+    signature: text("signature").notNull(),
+    signatureVerified: boolean("signature_verified").notNull(),
+    result: simulatedDepositEventResultEnum("result").notNull(),
+    resultReason: text("result_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("simulated_deposit_event_decimals", sql`${table.tokenDecimals} between 0 and 36`),
+    index("simulated_deposit_events_request_idx").on(
+      table.depositRequestId,
+      table.createdAt,
+    ),
+    uniqueIndex("simulated_deposit_one_accepted_event")
+      .on(table.depositRequestId)
+      .where(sql`${table.result} = 'ACCEPTED'`),
+  ],
+);
+
+export const depositRequestEvents = pgTable(
+  "deposit_request_events",
+  {
+    id: text("id").primaryKey(),
+    depositRequestId: text("deposit_request_id")
+      .notNull()
+      .references(() => depositRequests.id, { onDelete: "restrict" }),
+    eventType: text("event_type").notNull(),
+    fromStatus: depositRequestStatusEnum("from_status"),
+    toStatus: depositRequestStatusEnum("to_status"),
+    actorUserId: text("actor_user_id"),
+    providerEventId: text("provider_event_id"),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("deposit_request_event_reason_required", sql`length(${table.reason}) >= 10`),
+    index("deposit_request_events_history_idx").on(
+      table.depositRequestId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const ledgerPostings = pgTable(
+  "ledger_postings",
+  {
+    id: text("id").primaryKey(),
+    transactionId: text("transaction_id")
+      .notNull()
+      .references(() => ledgerTransactions.id, { onDelete: "restrict" }),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => ledgerAccounts.id, { onDelete: "restrict" }),
+    direction: ledgerDirectionEnum("direction").notNull(),
+    amountBaseUnits: numeric("amount_base_units", {
+      precision: 78,
+      scale: 0,
+    }).notNull(),
+    assetCode: text("asset_code").notNull(),
+    tokenDecimals: integer("token_decimals").notNull(),
+    network: text("network").notNull(),
+    tokenContract: text("token_contract").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("ledger_posting_amount_positive", sql`${table.amountBaseUnits} > 0`),
+    check(
+      "ledger_posting_decimals_valid",
+      sql`${table.tokenDecimals} between 0 and 36`,
+    ),
+    index("ledger_postings_transaction_idx").on(table.transactionId),
+    index("ledger_postings_account_created_idx").on(
+      table.accountId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const investmentAccounts = pgTable(
+  "investment_accounts",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    phase: investmentPhaseEnum("phase").notNull(),
+    principalBaseUnits: numeric("principal_base_units", {
+      precision: 78,
+      scale: 0,
+    }).notNull(),
+    assetCode: text("asset_code").notNull(),
+    tokenDecimals: integer("token_decimals").notNull(),
+    network: text("network").notNull(),
+    tokenContract: text("token_contract").notNull(),
+    sourceTransactionId: text("source_transaction_id")
+      .notNull()
+      .unique()
+      .references(() => ledgerTransactions.id, { onDelete: "restrict" }),
+    status: investmentAccountStatusEnum("status")
+      .notNull()
+      .default("PENDING_RULES"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "investment_principal_positive",
+      sql`${table.principalBaseUnits} > 0`,
+    ),
+    check(
+      "investment_token_decimals_valid",
+      sql`${table.tokenDecimals} between 0 and 36`,
+    ),
+    index("investment_accounts_user_created_idx").on(
+      table.userId,
+      table.createdAt,
+    ),
+    index("investment_accounts_status_created_idx").on(
+      table.status,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const investmentAccountEvents = pgTable(
+  "investment_account_events",
+  {
+    id: text("id").primaryKey(),
+    investmentAccountId: text("investment_account_id")
+      .notNull()
+      .references(() => investmentAccounts.id, { onDelete: "restrict" }),
+    action: text("action").notNull(),
+    status: investmentAccountStatusEnum("status").notNull(),
+    actorUserId: text("actor_user_id").notNull(),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("investment_event_reason_required", sql`length(${table.reason}) >= 10`),
+    index("investment_account_events_history_idx").on(
+      table.investmentAccountId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const binaryPlacements = pgTable(
+  "binary_placements",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: "restrict" }),
+    sponsorUserId: text("sponsor_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    parentUserId: text("parent_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    leg: binaryLegEnum("leg").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("binary_placement_not_self", sql`${table.userId} <> ${table.parentUserId}`),
+    check("binary_sponsor_not_self", sql`${table.userId} <> ${table.sponsorUserId}`),
+    uniqueIndex("binary_placement_parent_leg_unique").on(
+      table.parentUserId,
+      table.leg,
+    ),
+    index("binary_placement_sponsor_idx").on(table.sponsorUserId),
+  ],
+);
+
 export const businessRules = pgTable(
   "business_rules",
   {
@@ -359,6 +720,7 @@ export const businessRules = pgTable(
     label: text("label").notNull(),
     value: text("value").notNull(),
     status: ruleStatusEnum("status").notNull(),
+    version: integer("version").notNull().default(1),
     note: text("note"),
     sortOrder: integer("sort_order").notNull().default(0),
     updatedAt: timestamp("updated_at", { withTimezone: true })
@@ -368,13 +730,88 @@ export const businessRules = pgTable(
   (table) => [index("business_rules_sort_order_idx").on(table.sortOrder)],
 );
 
+export const businessRuleVersions = pgTable(
+  "business_rule_versions",
+  {
+    id: text("id").primaryKey(),
+    ruleId: text("rule_id")
+      .notNull()
+      .references(() => businessRules.id, { onDelete: "restrict" }),
+    version: integer("version").notNull(),
+    label: text("label").notNull(),
+    value: text("value").notNull(),
+    status: ruleStatusEnum("status").notNull(),
+    note: text("note"),
+    reason: text("reason").notNull(),
+    proposedBy: text("proposed_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("business_rule_version_positive", sql`${table.version} > 0`),
+    check("business_rule_version_reason_required", sql`length(${table.reason}) >= 10`),
+    uniqueIndex("business_rule_version_number_unique").on(
+      table.ruleId,
+      table.version,
+    ),
+    index("business_rule_versions_rule_created_idx").on(
+      table.ruleId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const businessRuleDecisions = pgTable(
+  "business_rule_decisions",
+  {
+    id: text("id").primaryKey(),
+    versionId: text("version_id")
+      .notNull()
+      .unique()
+      .references(() => businessRuleVersions.id, { onDelete: "restrict" }),
+    decision: businessRuleDecisionEnum("decision").notNull(),
+    approverUserId: text("approver_user_id").notNull(),
+    reason: text("reason").notNull(),
+    decidedAt: timestamp("decided_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("business_rule_decision_reason_required", sql`length(${table.reason}) >= 10`),
+    index("business_rule_decisions_approver_idx").on(
+      table.approverUserId,
+      table.decidedAt,
+    ),
+  ],
+);
+
+export const binaryTreeSettings = pgTable(
+  "binary_tree_settings",
+  {
+    id: text("id").primaryKey(),
+    placementEnabled: boolean("placement_enabled").notNull().default(false),
+    volumeCalculationsEnabled: boolean("volume_calculations_enabled")
+      .notNull()
+      .default(false),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("binary_tree_singleton", sql`${table.id} = 'default'`),
+    check(
+      "binary_volume_requires_placement",
+      sql`NOT ${table.volumeCalculationsEnabled} OR ${table.placementEnabled}`,
+    ),
+  ],
+);
+
 export const auditLogs = pgTable(
   "audit_logs",
   {
     id: text("id").primaryKey(),
-    actorUserId: text("actor_user_id").references(() => users.id, {
-      onDelete: "set null",
-    }),
+    actorUserId: text("actor_user_id"),
     action: text("action").notNull(),
     targetType: text("target_type").notNull(),
     targetId: text("target_id").notNull(),
@@ -403,6 +840,18 @@ export const schema = {
   depositRecords,
   withdrawalRecords,
   financialLedgerEntries,
+  ledgerAccounts,
+  ledgerTransactions,
+  depositRequests,
+  simulatedDepositEvents,
+  depositRequestEvents,
+  ledgerPostings,
+  investmentAccounts,
+  investmentAccountEvents,
+  binaryPlacements,
+  binaryTreeSettings,
   businessRules,
+  businessRuleVersions,
+  businessRuleDecisions,
   auditLogs,
 };

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   canManageAccount,
+  canApproveBusinessRule,
+  canPostFinancialLedger,
   canReviewDeposit,
   canReviewKyc,
   canReviewWithdrawal,
@@ -12,6 +14,8 @@ describe("role and review permissions", () => {
     expect(isAdminRole("admin")).toBe(true);
     expect(isAdminRole("user")).toBe(false);
     expect(isAdminRole(undefined)).toBe(false);
+    expect(canPostFinancialLedger("admin")).toBe(true);
+    expect(canPostFinancialLedger("user")).toBe(false);
   });
 
   it("prevents self-management and changes to admin accounts", () => {
@@ -19,6 +23,12 @@ describe("role and review permissions", () => {
     expect(canManageAccount("admin", "admin-1", "admin", "admin-2")).toBe(false);
     expect(canManageAccount("admin", "admin-1", "user", "admin-1")).toBe(false);
     expect(canManageAccount("user", "user-1", "user", "user-2")).toBe(false);
+  });
+
+  it("requires the approval gate and a different administrator for rule approval", () => {
+    expect(canApproveBusinessRule("admin-2", "admin-1", true)).toBe(true);
+    expect(canApproveBusinessRule("admin-1", "admin-1", true)).toBe(false);
+    expect(canApproveBusinessRule("admin-2", "admin-1", false)).toBe(false);
   });
 
   it("does not allow KYC approval before a verified-document workflow exists", () => {

@@ -1,7 +1,14 @@
 import Link from "next/link";
 import { AuthForm } from "@app/ui/auth-form";
 
-export default function RegisterPage() {
+export default async function RegisterPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ ref?: string }>;
+}) {
+  const { ref } = await searchParams;
+  const initialReferralCode = typeof ref === "string" ? ref.slice(0, 64) : "";
+
   return (
     <main className="auth-page">
       <section aria-labelledby="register-title" className="auth-card">
@@ -15,7 +22,7 @@ export default function RegisterPage() {
           Registration creates a platform account only. It does not enroll you
           in a funding phase or accept a contribution.
         </p>
-        <AuthForm mode="register" />
+        <AuthForm initialReferralCode={initialReferralCode} mode="register" />
         <p className="auth-switch">
           Already registered? <Link href="/login">Sign in</Link>
         </p>

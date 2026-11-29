@@ -6,18 +6,18 @@ This README is the codebase handoff: it explains what is here, how requests move
 
 USOTA is a community-funding platform concept. This repository contains a Next.js public information site, PostgreSQL schema and migrations, email/password accounts, member and admin portals, KYC request/review metadata, a gated encrypted-document path, and a database-backed register of business-rule statuses.
 
-**This is not a live investment or payment platform.** It does not accept deposits, verify blockchain transactions, calculate returns/referrals/caps, create withdrawal requests, or send payouts. No ROI, reward, referral, refund, or withdrawal rule has been invented. The public page says no deposits are accepted and labels unresolved terms.
+**This is not a live investment or payment platform.** It does not verify blockchain transactions, accept real deposits, calculate returns, referral earnings, binary volume, caps, withdrawals, or payouts. It has a gated, append-only double-entry ledger foundation, database-backed investment-account records, reconciliation checks, versioned rule proposals, and a development-only synthetic deposit workflow. A simulation request/event is never a real deposit or blockchain confirmation. Real networks, token contracts, transfers, and financial calculations remain disabled. Direct signup attribution is recorded, but binary placement and commission rules are not active.
 
 | Area | What currently works | What is not enabled/implemented |
 | --- | --- | --- |
 | Public site | Responsive homepage, account links, project statements, database-backed rule statuses and explicit unavailable/empty states | Additional public content pages, final legal terms, verified company or regulatory claims |
 | Accounts | Registration, login, logout, hashed passwords, database sessions, persistent auth rate limits, user/admin roles | Email verification, password recovery email, external identity provider, admin MFA, session-management UI |
-| Member portal | Server-protected profile, KYC status, deposit/withdrawal records and ledger-derived display summaries | Deposits, investment enrollment, return calculations, withdrawable-balance calculation, referral/team tools |
-| Admin portal | Server-protected user search/status changes, KYC review, existing deposit/withdrawal record review, audit events | KYC approval, deposit confirmation, withdrawal approval/payment, financial-record creation, exports/reporting |
+| Member portal | Server-protected profile, KYC status, database-backed activity and verified investment-account view, direct signup attribution, referred-account list, simulation-only deposit requests and history | Investment enrollment, binary placement/volume, return or referral-earnings calculations, withdrawable-balance calculation, real deposits |
+| Admin portal | Server-protected user search/status changes, KYC review states, deposit/withdrawal record review, ledger reconciliation and audit history, gated ledger posting/adjustment tools, versioned rule proposals/decisions, signed synthetic deposit simulation and exception review | KYC approval, real deposit confirmation, withdrawal approval/payment, chain verification, financial calculations, exports/reporting |
 | KYC | Status request/review; encrypted upload/download implementation behind explicit feature and approval gates | Passport-number collection, selected KYC vendor, production document storage/retention, default-enabled uploads |
-| USDT | Database fields and disabled configuration placeholders | Wallet connection, address/payment-request generation, chain/RPC verification, custody/signing, transfers |
+| USDT | Database fields for token identity and chain evidence | Wallet connection, address/payment-request generation, chain/RPC verification, custody/signing, transfers |
 
-Read [the architecture notes](docs/architecture.md), [API/workflow notes](docs/api.md), [requirements and decisions register](docs/requirements-and-decisions.md), and [security checklist](docs/security-checklist.md) for supporting detail.
+Read [the architecture notes](docs/architecture.md), [API/workflow notes](docs/api.md), [requirements and decisions register](docs/requirements-and-decisions.md), [financial-ledger recovery runbook](docs/financial-ledger-recovery.md), and [security checklist](docs/security-checklist.md) for supporting detail.
 
 ## 2. Technology and third-party integrations
 
@@ -39,7 +39,9 @@ This is a **single Next.js modular monolith**, not a collection of services. Ser
 
 ### External-service inventory
 
-There is **no currently integrated hosted identity, email, KYC, object-storage, blockchain/RPC, analytics, or payment provider**. Better Auth is a library running inside this application, not a hosted auth service. The browser does not call a chain. `PAYMENTS_ENABLED`, `USDT_NETWORK`, `USDT_TOKEN_CONTRACT`, `BLOCKCHAIN_RPC_URL`, and `PAYMENT_CONFIRMATIONS_REQUIRED` are placeholders in `.env.example`; application code does not read them or activate a payment adapter. `APP_URL` is also currently unused. Merely filling in these values does not enable deposits or transfers.
+There is **no currently integrated hosted identity, email, KYC, object-storage, blockchain/RPC, analytics, or payment provider**. Better Auth is a library running inside this application, not a hosted auth service. The browser does not call a chain. A local development-only simulator signs synthetic events with HMAC and can only be enabled when `NODE_ENV=development`, `USOTA_SIMULATED_DEPOSITS_ENABLED=true`, and a separate 32-byte `USOTA_SIMULATION_HMAC_KEY` is configured; it is unconditionally unavailable in production. It uses fixed `SIMULATION_ONLY` / `SYNTHETIC_USDT_NO_VALUE` identifiers and does not create a real deposit record or investment account. `PAYMENTS_ENABLED`, `USDT_NETWORK`, `USDT_TOKEN_CONTRACT`, `BLOCKCHAIN_RPC_URL`, and `PAYMENT_CONFIRMATIONS_REQUIRED` remain placeholders and do not activate a payment adapter. `APP_URL` is also currently unused.
+
+`FINANCIAL_LEDGER_WRITES_ENABLED=false` gates verified-event posting and manual ledger adjustments. `BUSINESS_RULE_APPROVALS_ENABLED=false` gates approval of a proposed rule version; proposals and rejections may still be recorded. Changing either flag does not verify blockchain evidence or constitute legal, financial, or owner approval.
 
 The local Compose file downloads/runs a PostgreSQL container. Production provider choices and deployment target are not selected.
 
@@ -60,7 +62,7 @@ npm ci
 cp .env.example .env.local
 ```
 
-Generate **different** random keys for `AUTH_SECRET` and `PII_ENCRYPTION_KEY`:
+Set the `AUTH_SECRET` and `PII_ENCRYPTION_KEY` values to **different** random keys. Run the command separately for each key and paste each result into `.env.local`:
 
 ```sh
 openssl rand -base64 32
@@ -68,35 +70,59 @@ openssl rand -base64 32
 
 Copy one generated value to `AUTH_SECRET`, generate another value for `PII_ENCRYPTION_KEY`, and put both in `.env.local`. `AUTH_SECRET` must be at least 32 characters. `PII_ENCRYPTION_KEY` must decode from base64 to exactly 32 bytes. Never reuse either key for passwords, database credentials, or document encryption. Keep `.env.local` private and out of version control.
 
+Set unique local-only values for these entries in `.env.local`:
+
+```dotenv
+SEED_MEMBER_PASSWORD=replace-with-a-unique-local-password-at-least-12-characters
+DEV_ADMIN_PASSWORD=replace-with-a-different-unique-local-password
+USOTA_DEV_SEED_ENABLED=false
+USOTA_DEV_ADMIN_BOOTSTRAP_ENABLED=false
+```
+
+Both passwords must be 12–128 characters. Do not use production credentials. The two opt-in flags intentionally remain `false` in the environment file; enable each only for its one local command below.
+
 Start the local database and apply checked-in migrations:
 
 ```sh
-docker compose up -d postgres
+docker compose up -d --wait postgres
 npm run db:migrate
 ```
 
-Set unique local-only passwords in `.env.local`:
-
-```dotenv
-SEED_ADMIN_PASSWORD=replace-with-a-local-password-at-least-12-characters
-SEED_MEMBER_PASSWORD=replace-with-a-different-local-password
-```
-
-Then seed the two synthetic accounts and business-rule register, and start Next:
+Seed one synthetic standard member and the business-rule register, then bootstrap a separate synthetic admin:
 
 ```sh
-npm run db:seed
+USOTA_DEV_SEED_ENABLED=true npm run db:seed
+USOTA_DEV_ADMIN_BOOTSTRAP_ENABLED=true npm run db:bootstrap-admin
+```
+
+Both commands refuse to run when `NODE_ENV=production`, require their explicit opt-in flag, and require a local PostgreSQL host. `db:seed` never creates or promotes an administrator. `db:bootstrap-admin` creates `admin@usota.test` through the server-side Better Auth API and promotes it inside a database transaction with an audit event; it is not a public admin-registration endpoint. It never prints passwords or session tokens. The bootstrap is idempotent if the reserved synthetic admin already has the admin role; it refuses to promote that address if it already belongs to a standard user. Re-running it does not reset an existing admin password.
+
+Start the application:
+
+```sh
 npm run dev
 ```
 
 Open `http://localhost:3000`.
 
+Better Auth validates the request origin against `BETTER_AUTH_URL`. If port 3000 is already occupied, do **not** rely on Next.js silently switching ports while leaving this value unchanged. Set the alternate origin in `.env.local` and start Next on that same port, for example:
+
+```dotenv
+BETTER_AUTH_URL=http://localhost:3001
+```
+
+```sh
+npm run dev -- --port 3001
+```
+
+Then use `http://localhost:3001` consistently in the browser. The hostname and port must match exactly.
+
 | Synthetic local account | Role | Password |
 | --- | --- | --- |
-| `admin@usota.test` | `admin` | Value of `SEED_ADMIN_PASSWORD` |
+| `admin@usota.test` | `admin` | Value of `DEV_ADMIN_PASSWORD` |
 | `member@usota.test` | `user` | Value of `SEED_MEMBER_PASSWORD` |
 
-These are synthetic development identities. The seed creates no deposits, withdrawals, ledger entries, or customer data. **Do not point the seed script at staging or production.** The Compose database password is also local-only.
+These are synthetic development identities. Seeding creates no deposits, withdrawals, ledger entries, or customer data. **Do not point either script at staging or production.** The Compose database password is also local-only.
 
 ### Local database defaults
 
@@ -108,6 +134,25 @@ postgresql://usota_dev:usota_dev_only@localhost:5432/usota_dev
 
 Compose exposes port `5432`, persists data in the `usota-postgres` named volume, and includes a `pg_isready` health check. These credentials and settings are deliberately for local development; they are not production credentials.
 
+### Native PostgreSQL on macOS (without Docker)
+
+If Docker Desktop/Compose is unavailable, install PostgreSQL 17 with Homebrew and start its service:
+
+```sh
+brew install postgresql@17
+brew services start postgresql@17
+createdb usota_dev
+psql -d usota_dev -c 'SELECT version();'
+```
+
+`createdb` creates the database owned by your macOS account. In `.env.local`, replace the Compose `DATABASE_URL` with:
+
+```dotenv
+DATABASE_URL=postgresql://YOUR_MACOS_USERNAME@localhost:5432/usota_dev
+```
+
+Replace `YOUR_MACOS_USERNAME` with the account name returned by `whoami`; keep your local PostgreSQL authentication/password policy intact. Then run the same `npm run db:migrate`, opt-in seed/bootstrap commands, and `npm run dev` shown above. If you use Postgres.app instead, initialize its server, ensure its command-line tools are on `PATH`, create `usota_dev`, and point `DATABASE_URL` at that local instance.
+
 ### Commands
 
 | Command | Purpose |
@@ -117,12 +162,27 @@ Compose exposes port `5432`, persists data in the `usota-postgres` named volume,
 | `npm run start` | Serve a previously created production build |
 | `npm run typecheck` | TypeScript check without emitting files |
 | `npm run lint` | Run ESLint |
-| `npm run test` | Run Vitest unit and PGlite integration tests |
+| `npm run test` | Run all Vitest unit and PGlite integration tests |
+| `npm run test:unit` | Run unit tests in `src/lib/` and `src/server/` |
+| `npm run test:integration` | Apply migrations to isolated PGlite and run database/auth integration tests |
+| `npm run test:e2e` | Run Chromium browser tests against the configured PostgreSQL-backed app |
 | `npm run db:generate` | Generate a migration from Drizzle schema changes |
 | `npm run db:migrate` | Apply pending migrations to `DATABASE_URL` |
-| `npm run db:seed` | Upsert synthetic local users and rule records |
+| `USOTA_DEV_SEED_ENABLED=true npm run db:seed` | Create the synthetic standard member and upsert rule records on local PostgreSQL |
+| `USOTA_DEV_ADMIN_BOOTSTRAP_ENABLED=true npm run db:bootstrap-admin` | Create/promote only the synthetic local admin, with an audit event |
 
 The scripts and dependency versions are declared in `package.json`; use `npm ci` to install the committed lockfile.
+
+For browser tests, first start PostgreSQL, run migrations, and seed/bootstrap the synthetic accounts using the commands above. Install Playwright's browser once:
+
+```sh
+npx playwright install chromium
+USOTA_SIMULATED_DEPOSITS_ENABLED=true \
+USOTA_SIMULATION_HMAC_KEY="$(openssl rand -base64 32)" \
+npm run test:e2e
+```
+
+The generated HMAC key is temporary for that shell command; it is not saved in `.env.local`. The Playwright config starts an isolated Next development server on `127.0.0.1:3100` using `.next-e2e`, so it can run alongside the normal local server. E2E tests use synthetic accounts, direct referral attribution, KYC review metadata, a pending real-deposit record for authorization checks, and a signed simulation-only deposit request through admin verification. The simulation request, event, balanced ledger rows, and immutable history persist as synthetic test data; they must not be deleted or presented as real financial activity. No test creates or confirms a real transaction.
 
 ## 4. Environment variables
 
@@ -135,8 +195,10 @@ Copy `.env.example` to `.env.local`. No secret should be committed or exposed as
 | `BETTER_AUTH_URL` | Authentication and upload origin check | Canonical app URL, e.g. local `http://localhost:3000`; production must use HTTPS. |
 | `APP_URL` | Reserved | Present in the example but not currently read by application code. |
 | `PII_ENCRYPTION_KEY` | Registration/profile contact field | Base64-encoded 32-byte AES key; required to encrypt/decrypt phone numbers. |
-| `SEED_ADMIN_PASSWORD` | Local seed only | Password for synthetic admin; at least 12 characters. |
+| `DEV_ADMIN_PASSWORD` | Local bootstrap only | Password for synthetic admin; 12–128 characters. |
 | `SEED_MEMBER_PASSWORD` | Local seed only | Password for synthetic member; at least 12 characters. |
+| `USOTA_DEV_SEED_ENABLED` | Local seed guard | Must be explicitly set to `true` for that command; otherwise false/blocked. |
+| `USOTA_DEV_ADMIN_BOOTSTRAP_ENABLED` | Local admin bootstrap guard | Must be explicitly set to `true` for that command; otherwise false/blocked. |
 | `KYC_DOCUMENTS_ENABLED` | KYC upload feature flag | Must be `true` before upload UI/API can be enabled; false by default. |
 | `KYC_PRIVACY_APPROVED` | KYC upload gate | Must be `true` to assert required privacy approval; false by default. |
 | `KYC_COMPLIANCE_APPROVED` | KYC upload gate | Must be `true` to assert required compliance approval; false by default. |
@@ -147,6 +209,10 @@ Copy `.env.example` to `.env.local`. No secret should be committed or exposed as
 | `USDT_TOKEN_CONTRACT` | Reserved for future payment work | No token contract is configured or verified. |
 | `BLOCKCHAIN_RPC_URL` | Reserved for future payment work | No RPC client/listener is implemented. |
 | `PAYMENT_CONFIRMATIONS_REQUIRED` | Reserved for future payment work | No confirmation threshold is applied. |
+| `FINANCIAL_LEDGER_WRITES_ENABLED` | Admin ledger write controls | Defaults to `false`; when enabled, only already-confirmed deposit records with complete chain-evidence fields can be posted, and reasoned manual ledger adjustments are available. Does not verify chain data or transfer funds. |
+| `BUSINESS_RULE_APPROVALS_ENABLED` | Admin rule decisions | Defaults to `false`; gates approval of a new immutable rule version. It is not a substitute for owner/legal/financial approvals. |
+| `USOTA_SIMULATED_DEPOSITS_ENABLED` | Development simulation provider | Must be `true` in `NODE_ENV=development`; production rejects the provider regardless of this flag. |
+| `USOTA_SIMULATION_HMAC_KEY` | Development simulation provider | Separate base64-encoded 32-byte signing key; use only in local development, never reuse application secrets. |
 
 For a document key, generate a third independent key with `openssl rand -base64 32` **only after privacy, compliance, provider, storage, and retention decisions are approved**. Enabling the flags is not a substitute for those approvals or a production storage design.
 
@@ -169,8 +235,8 @@ Browser
 | --- | --- | --- |
 | `/` | Public | Project overview and PostgreSQL-backed rule register |
 | `/login`, `/register` | Public | Email/password forms |
-| `/dashboard`, `/dashboard/kyc` | Signed-in active user | Account/ledger views and KYC status request |
-| `/admin`, `/admin/users`, `/admin/kyc`, `/admin/records` | Signed-in active admin | User, KYC, and existing financial-record administration |
+| `/dashboard`, `/dashboard/investments`, `/dashboard/deposits`, `/dashboard/activity`, `/dashboard/referrals`, `/dashboard/kyc` | Signed-in active user | Account/activity views, verified-ledger-backed investment accounts, simulation-only deposit requests/history, direct-referral overview, and KYC status request |
+| `/admin`, `/admin/users`, `/admin/kyc`, `/admin/records`, `/admin/deposits`, `/admin/ledger`, `/admin/rules` | Signed-in active admin | User/KYC/record review, signed simulation event handling and exceptional review, ledger reconciliation and gated posting, and versioned rule workflow |
 | `/forbidden`, `/account-suspended` | Public status pages | Explain denied role or suspended account |
 | `/api/auth/*` | Better Auth policy | Authentication endpoints handled by the Better Auth catch-all |
 | `POST /api/kyc/documents` | Signed-in active user + all KYC gates | Upload an encrypted document for the user's open KYC submission |
@@ -191,11 +257,11 @@ There is no social login, email verification, password-reset delivery, or hosted
 
 ### Member dashboard
 
-`/dashboard` uses `requireUser()` before loading the signed-in member's records through `src/server/dashboard.ts`. The database query filters by the session user ID. It displays the profile/contact information, account and KYC status, deposit history, withdrawal requests if any, and ledger events if any.
+`/dashboard` uses `requireUser()` before loading the signed-in member's records through `src/server/dashboard.ts`. The database query filters by the session user ID. It displays the profile/contact information, account and KYC status, deposit history, withdrawal requests if any, and ledger events if any. `/dashboard/investments` reads only investment accounts joined to a `POSTED` `VERIFIED_DEPOSIT` transaction and displays their principal, token identity, status, and immutable account events.
 
 Amounts are stored as integer token base-unit strings (`numeric(78,0)`) and formatted with `BigInt` in `src/lib/money.ts`; JavaScript floating-point arithmetic is not used. `summarizeLedger()` groups by asset, decimals, network, and token contract, and only counts ledger entries according to their status/type. Pending returns remain separate from verified records. Withdrawable balance and remaining cap are not calculated.
 
-No current user-facing API creates deposit or ledger records. Therefore the dashboard usually displays explicit empty states; it never substitutes sample financial data.
+`/dashboard/deposits` creates a simulation-only request when the explicit development simulator is available. The member sees request status, simulated verification events, and ledger-recorded status separately. An admin can run a signed synthetic event from `/admin/deposits`; accepted events and the balanced synthetic ledger post are committed atomically. Amount, token/network identity, signature, idempotency, and state are checked server-side. Rejected/conflicting cases enter an auditable review state. These synthetic ledger records are clearly identified and do not create an investment account or count as a real balance. Outside this opt-in development provider, the page presents the disabled state; no real deposit request, address, chain verification, or transfer is available.
 
 ### KYC request, gated upload, and admin access
 
@@ -218,6 +284,9 @@ All `/admin` pages are wrapped by `app/admin/layout.tsx` and `requireAdmin()`. T
 | `/admin/kyc` | Mark request under review or reject it; view/download gated documents | Cannot approve KYC |
 | `/admin/records` deposits | Move pending to under review; mark pending/under-review record failed | Cannot mark deposit confirmed or create blockchain evidence |
 | `/admin/records` withdrawals | Move requested to under review; reject a request | Cannot approve/pay a withdrawal |
+| `/admin/deposits` | Run an authenticated development-only synthetic event; review exceptional requests with a reason | Cannot confirm a blockchain deposit, configure a live network/token, or initiate payment |
+| `/admin/ledger` | Inspect legacy and canonical ledger entries, reconciliation, chain-evidence-backed confirmed-deposit queue, audit history; when explicitly enabled, post a verified record or balanced reasoned manual adjustment | Cannot confirm deposits, fabricate evidence, edit/delete history, calculate earnings, or transfer funds |
+| `/admin/rules` | Record immutable rule proposals and decisions, including proposer/approver/reason history | Cannot approve while the approval gate is disabled; proposer cannot approve own version; unresolved rules do not drive financial calculations |
 
 Each permitted change is performed in a database transaction with an audit insert. Admin UI actions are not a payout or custody mechanism.
 
@@ -232,11 +301,15 @@ Each permitted change is performed in a database transaction with an audit inser
 | `user`, `account`, `session`, `verification`, `rateLimit` | Better Auth user profiles, credential accounts, sessions, verification-token storage, and persistent rate-limit counters |
 | `kyc_submissions`, `kyc_documents` | KYC request/review state and encrypted-document metadata/storage key |
 | `deposit_records`, `withdrawal_records` | Record shapes for future/externally verified activity and current admin review display; no app endpoint creates them |
+| `deposit_requests`, `simulated_deposit_events`, `deposit_request_events` | Simulation-only request state, signed synthetic provider-event results, and immutable state/audit history; simulation rows are not real deposits |
 | `financial_ledger_entries` | Integer-base-unit financial event ledger with unique idempotency key and token identity fields |
-| `business_rules` | Human-readable rule value/status/notes used by the public page |
+| `ledger_accounts`, `ledger_transactions`, `ledger_postings` | Canonical double-entry journal with idempotency, token identity, transactional balance enforcement, and immutable postings |
+| `investment_accounts`, `investment_account_events` | Verified-ledger-sourced principal records and append-only account history; active participation remains `PENDING_RULES` |
+| `binary_placements`, `binary_tree_settings` | Left/right placement model; database and application keep placement/volume flags disabled |
+| `business_rules`, `business_rule_versions`, `business_rule_decisions` | Current rule register, immutable proposals, distinct-admin decisions, and approver/reason history |
 | `audit_logs` | Actor/action/target/metadata/time for sensitive actions and document access |
 
-Foreign keys, unique constraints, indexes, positive-amount checks, token-identity checks, and status enums are declared in the schema/migrations. A partial unique index allows at most one open KYC submission per user. Transaction hashes and ledger idempotency keys are unique. Database triggers prevent updates/deletes of audit and ledger history and prevent updates/deletes of confirmed deposits or paid withdrawals. Confirmed/paid states require chain-evidence fields; these constraints do **not** independently verify evidence on a blockchain.
+Foreign keys, unique constraints, indexes, positive-amount checks, token-identity checks, and status enums are declared in the schema/migrations. A partial unique index allows at most one open KYC submission per user. Transaction hashes and ledger idempotency keys are unique. Database triggers enforce at least two balanced postings per canonical event, one token identity per event, source-deposit amount/token/member matching, simulation-only event source matching, investment-principal provenance, immutable financial history, and disabled binary placement. A posted deposit source cannot be changed or deleted. Confirmed/paid states require chain-evidence fields; these constraints do **not** independently verify evidence on a blockchain.
 
 Amounts are `numeric(78,0)` database integers representing token base units, not decimal USDT strings. Token decimals, network, and token-contract identity are retained separately. The app does not combine totals across different token identities.
 
@@ -271,7 +344,7 @@ The app's lazy PostgreSQL pool is in `src/db/index.ts`. It requires `DATABASE_UR
 - `PENDING_CLARIFICATION`: project terms are unresolved.
 - `DISABLED_PENDING_APPROVAL`: module remains switched off pending specification/approval.
 
-`scripts/seed.ts` upserts these rows into PostgreSQL. The public homepage gets current rule rows through `getPublicBusinessRules()` in `src/server/dashboard.ts`; database errors and an empty register have separate UI messages. There is no admin rule editor. Re-running the seed overwrites these seeded rule values/statuses, so the script is only for local development.
+`scripts/seed.ts` upserts these rows into PostgreSQL and creates immutable synthetic baseline versions when a rule has no history. The public homepage gets current rule rows through `getPublicBusinessRules()` in `src/server/dashboard.ts`; database errors and an empty register have separate UI messages. `/admin/rules` records immutable proposals and approval/rejection decisions with the proposer, distinct approver, reason, status, and timestamps. Approvals are gated by `BUSINESS_RULE_APPROVALS_ENABLED=false`; proposal/decision history is not itself legal approval. Re-running the seed overwrites seeded current values/statuses, so use it only in local development.
 
 The funding statements, unresolved definitions, and required owner decisions are recorded in [docs/requirements-and-decisions.md](docs/requirements-and-decisions.md). In particular, do not implement or advertise as guaranteed:
 
@@ -281,7 +354,7 @@ The funding statements, unresolved definitions, and required owner decisions are
 - Rewards or Active Builder Fund allocation.
 - A chain/network/token/custody model or transfer confirmation process.
 
-Database tables can describe financial events, but the code currently has no deposit-creation, chain-verification, return-allocation, referral-payout, withdrawal-request, balance-reservation, or transfer-signing workflow. Admins cannot create or finalize financial records through the app. A database row is not proof of an on-chain transfer.
+No real deposit-creation, chain-verification, return-allocation, referral-payout, withdrawal-request, balance-reservation, or transfer-signing workflow exists. The separate simulation workflow can post only a matching, authenticated synthetic event in development; it cannot confirm a chain transaction. The canonical real-deposit ledger service still requires a separately confirmed deposit record with complete chain evidence. Posting and manual-adjustment actions are disabled unless `FINANCIAL_LEDGER_WRITES_ENABLED=true`. A database row is not proof of an on-chain transfer. Corrections must be new compensating ledger transactions, never edits to financial history.
 
 ## 8. Code map
 
@@ -293,8 +366,12 @@ app/
   ui/portal-header.tsx             Member/admin navigation
   ui/sign-out-button.tsx           Current-session logout control
   dashboard/                       Protected member pages, loading/error states, KYC request/upload UI
+  dashboard/investments/           Verified-deposit-backed, read-only investment account view
+  dashboard/deposits/              Member simulation-only request, status, and event history
   admin/                           Protected admin pages, loading/error states, server actions
   admin/actions.ts                 Validated account/KYC/deposit/withdrawal review transactions
+  admin/deposits/                  Development-only event simulation and exceptional review
+  admin/ledger-actions.ts          Gated ledger posting, reasoned adjustments, rule proposals/decisions
   api/auth/[...all]/route.ts       Better Auth HTTP handlers
   api/kyc/documents/route.ts       Gated document upload API
   api/admin/kyc/documents/[id]/    Active-admin document download API
@@ -309,14 +386,21 @@ src/
   lib/authorization.ts             Role and allowed state-transition policies
   lib/business-rules.ts            Rule status types and local seed definitions
   lib/money.ts                     Exact integer-base-unit display formatter
+  lib/ledger.ts                    Balanced posting validation and pure ledger reconciliation
+  lib/deposit-simulation.ts        Synthetic event signing/verification, amount parsing, and state machine
   lib/pii.ts                       Contact-number AES-GCM helpers/key validation
   lib/kyc-document-crypto.ts       Document AES-GCM envelope helpers
   server/dashboard.ts              Member data access, ledger summary, public rules
   server/admin.ts                  Admin data-access queries
+  server/ledger.ts                 Ledger postings, investment records, rule workflow, reconciliation
+  server/deposit-workflow.ts       Atomic request verification, synthetic ledger posting, review, and audit
+  server/simulated-deposit-provider.ts
+                                  Development-only HMAC event provider; rejected in production
   server/kyc-storage.ts            Private encrypted local filesystem adapter
   testing/server-only.ts           Test-only shim for Next's server-only import marker
 scripts/seed.ts                    Synthetic local accounts and rule seeding
 docs/                              Architecture, API, decision, and security notes
+docs/financial-ledger-recovery.md  Forward-only migrations, backup/restore, and correction runbook
 ```
 
 Additional root config: `package.json`/lockfile, `drizzle.config.ts`, `compose.yaml`, `vitest.config.mts` (Node environment and path aliases), `eslint.config.mjs`, `next.config.ts`, `tsconfig.json`, and `.env.example`.
@@ -341,22 +425,58 @@ See [docs/security-checklist.md](docs/security-checklist.md). Security review, l
 Run the expected checks:
 
 ```sh
+npm run test:unit
+npm run test:integration
+USOTA_SIMULATED_DEPOSITS_ENABLED=true \
+USOTA_SIMULATION_HMAC_KEY="$(openssl rand -base64 32)" \
+npm run test:e2e
 npm run typecheck
 npm run lint
-npm run test
-npm run build
+NEXT_DIST_DIR=.next-build npm run build
 npm audit
 ```
+
+The E2E command enables only the development simulator for that command and generates a temporary HMAC key; it does not write the key to `.env.local`. The E2E suite requires the local PostgreSQL database and synthetic member/admin accounts to be seeded first. The isolated build directory avoids colliding with a running Next.js development server.
 
 Current tests cover:
 
 - Better Auth registration/login/logout, database sessions/rate-limit rows, password non-plaintext storage, phone validation and encryption.
-- Foreign keys, duplicate transaction hash/idempotency protection, required chain evidence, immutable ledger/audit behaviors, and business-rule persistence through applied SQL migrations.
+- Foreign keys, duplicate transaction hash/idempotency protection, balanced double-entry constraints, concurrent idempotency, verified-source matching, investment principal provenance, immutable financial/audit history, and disabled binary placement through applied SQL migrations.
+- Simulation-only request transitions, authenticated-event handling, duplicate/concurrent replay, mismatch rejection for amount/network/token identity, rejection without ledger posting, transaction rollback on database failure, balanced synthetic postings, and immutable request history.
+- Pure reconciliation of balanced entries, source evidence, and investment principal; admin role checks and rule approval gates.
 - Role checks and allowed/rejected admin state transitions.
 - Exact integer amount formatting and grouping/summarization by token identity.
 - Document encryption/decryption and malformed/wrong-key rejection.
 
-Integration tests run migrations against isolated PGlite; that is useful for fast SQL-compatible checks but is not a substitute for validating migrations, TLS, backups, roles, and triggers against the actual target PostgreSQL service. No live PostgreSQL server or production environment is bundled.
+`test:integration` applies checked-in migrations to isolated PGlite. The browser suite uses the configured local PostgreSQL server and covers registration/session persistence, member request creation, admin-only synthetic verification, exception review with a required reason and audit record, role-protected pages/actions, and cross-user financial-record denial. PGlite is useful for fast SQL-compatible checks but is not a substitute for validating migrations, TLS, backups, roles, and triggers against a production PostgreSQL service. No production environment is bundled.
+
+### Simulation deposit workflow verification (2026-11-29)
+
+- Migration `0007_steep_charles_xavier.sql` applied successfully to local Docker PostgreSQL; the guarded synthetic member seed and admin bootstrap completed.
+- `npm test`: 43 tests passed across 9 files. `npm run typecheck` and `npm run lint` passed.
+- Chromium E2E: all 5 journeys passed, including member request creation, admin-only signed simulation, exceptional-case admin review with a required reason/audit event, and the member-visible distinction between request status and a recorded simulation ledger entry. The test HMAC key was generated temporarily and not persisted.
+- `NEXT_DIST_DIR=.next-build npm run build` passed. The local build includes `/dashboard/deposits` and `/admin/deposits`.
+- Local PostgreSQL verification snapshot: 9 synthetic deposit requests (2 `REQUESTED`, 4 `VERIFIED`, 3 `REJECTED`), 4 accepted and 3 rejected synthetic provider events, 4 `SIMULATED_DEPOSIT` ledger transactions, and 8 balanced postings. Counts may increase when E2E tests are rerun. These records are development-only, not real deposits or balances, and remain stored because financial/audit history is append-only.
+- No live network, token contract, chain provider, transfer, withdrawal, payout, ROI, referral reward, binary calculation, or real-money behavior was configured or tested.
+
+### Prior dashboard milestone verification (2026-11-29)
+
+- Docker Compose PostgreSQL 17.12 was healthy. All six checked-in migrations, including direct-referral attribution and immutable audit retention, applied successfully against it.
+- The guarded seed/bootstrap commands created only a synthetic member, one synthetic admin, and 14 business-rule rows; no financial seed data is created.
+- Vitest: 20 unit and PGlite integration tests passed. Chromium E2E: 3 journeys passed, covering public registration, referral attribution, KYC request/review, mobile navigation, role protection, and cross-user financial-record denial. The pending-deposit fixture is removed; immutable KYC audit events are retained as synthetic test history.
+- Local PostgreSQL counts after E2E: 14 business rules, 0 deposit records, 0 withdrawal records, 0 financial-ledger entries, and 20 immutable audit events (including synthetic test workflow history).
+- Typecheck, lint, and the optimized production build passed. The build used an isolated output directory because the local development server remained running.
+
+This verifies the local Docker PostgreSQL path only. It does not claim production PostgreSQL, managed TLS, deployment, or real payment/KYC-provider integration has been tested.
+
+### Ledger-foundation milestone verification
+
+- Migration `0006_outgoing_maddog.sql` applied successfully to the configured local PostgreSQL database; the guarded development seed created the synthetic business-rule baseline versions.
+- A PostgreSQL transaction containing synthetic confirmed-deposit evidence, balanced postings, an investment account, and its creation event passed the database constraints and was rolled back. No smoke-test financial rows were persisted.
+- Local database check at that milestone: 14 rule-version baselines; 0 canonical ledger transactions, 0 postings, 0 investment accounts, and 0 deposit records. Binary placement and volume settings remain disabled.
+- Vitest: 30 unit/PGlite migration and database tests passed. Chromium E2E: 3 flows passed, including member investment empty state, admin ledger/rule views, and member denial from admin routes/actions.
+- Typecheck, ESLint, and optimized production build passed. The build used `NEXT_DIST_DIR=.next-build` to avoid colliding with other Next.js development output.
+- `FINANCIAL_LEDGER_WRITES_ENABLED` and `BUSINESS_RULE_APPROVALS_ENABLED` default to false. No network verification, real deposit confirmation, withdrawal, payout, return/referral calculation, or transfer was tested or enabled.
 
 Vitest aliases `@/` to `src/`, `@app/` to `app/`, and `server-only` to the test shim in `src/testing/server-only.ts`. This lets Node-based unit/integration tests import server modules without bundling Next's runtime-only marker; it does not change production behavior.
 

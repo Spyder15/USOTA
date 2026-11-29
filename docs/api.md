@@ -1,12 +1,12 @@
 # API and workflow notes
 
-This milestone uses Better Auth routes, one gated document API, and server actions for portal workflows. There is intentionally no public deposit, transfer, withdrawal-request, return-allocation, referral-payout, or financial adjustment API.
+This milestone uses Better Auth routes, one gated document API, and server actions for portal workflows. There is no public real-deposit, transfer, withdrawal-request, return-allocation, referral-payout, or financial-adjustment API. The only deposit-request flow is simulation-only and can be activated exclusively in local development.
 
 ## Authentication
 
 | Method and path | Behavior |
 | --- | --- |
-| `POST /api/auth/sign-up/email` | Creates an account with name, email, password, and international-format contact number. Password hashing and session creation are handled by Better Auth. User-supplied role/status fields are rejected/ignored. |
+| `POST /api/auth/sign-up/email` | Creates an account with name, email, password, international-format contact number, and an optional existing direct referral code. The server resolves the code and stores a direct relationship; the new member receives a generated code. Password hashing and session creation are handled by Better Auth. User-supplied role/status/referrer IDs are rejected/ignored. |
 | `POST /api/auth/sign-in/email` | Authenticates credentials and creates a database-backed session. |
 | `POST /api/auth/sign-out` | Revokes the current database session and expires its cookie. |
 | `GET /api/auth/get-session` | Returns the current authenticated session, excluding the contact number. |
@@ -31,9 +31,14 @@ Requires an active admin session. Decrypts and streams the document with no-stor
 
 ## Portal operations
 
-- `/dashboard` and `/dashboard/kyc` are server-rendered, session-protected member pages. The KYC request form records status metadata only; it does not collect passports.
-- `/admin`, `/admin/users`, `/admin/kyc`, and `/admin/records` are server-rendered, admin-role-protected pages.
+- `/dashboard`, `/dashboard/investments`, `/dashboard/deposits`, `/dashboard/activity`, `/dashboard/referrals`, and `/dashboard/kyc` are server-rendered, session-protected member pages. The investment view exposes only accounts joined to a posted `VERIFIED_DEPOSIT` transaction; direct referrals are listed by the stored relationship, with no binary legs, earnings, or payout calculations. KYC requests record status metadata only; they do not collect passport numbers.
+- `/admin`, `/admin/users`, `/admin/kyc`, `/admin/records`, `/admin/deposits`, `/admin/ledger`, and `/admin/rules` are server-rendered, admin-role-protected pages. The ledger view includes canonical transactions/postings, source/principal reconciliation, audit history, and a queue of already-confirmed deposits not yet posted. Rule pages show immutable versions, proposal/decision reasons, and approver identity.
+- A member deposit request stores a simulation-only request and does not issue a wallet address or payment instruction. An admin can invoke `runSimulatedVerificationAction` to create an HMAC-signed synthetic provider event. The provider is available only when `NODE_ENV=development`, `USOTA_SIMULATED_DEPOSITS_ENABLED=true`, and `USOTA_SIMULATION_HMAC_KEY` decodes to 32 bytes; production always rejects it. Event authenticity, request amount, asset/decimals, network/token sentinel, and unique provider/transaction identifiers are checked before the accepted event and balanced `SIMULATED_DEPOSIT` ledger transaction are atomically recorded. The fixed network/token identities are `SIMULATION_ONLY` / `SYNTHETIC_USDT_NO_VALUE`; they are not a supported blockchain or token.
+- Invalid or conflicting events are recorded as rejected/conflicting and moved to `UNDER_REVIEW`. Admin review requires an explicit reason and records an immutable state event and audit row. A simulation failure does not create ledger postings. Database constraints independently require accepted synthetic source evidence, matching request amount/token identity, a verified request link, balanced postings, and immutable history.
 - Server actions update standard-user account status and review only allowed KYC/deposit/withdrawal states. Each sensitive action inserts an audit record in the same database transaction.
-- Admin review cannot mark deposits `CONFIRMED`, withdrawal records `APPROVED`/`PAID`, or alter verified ledger entries. No public API can create financial records.
+- `postVerifiedDepositAction` posts only a deposit record that was already marked `CONFIRMED` with chain-evidence fields; it cannot confirm a deposit or independently verify its chain data. It atomically creates a balanced double-entry transaction, an investment account with `PENDING_RULES` status, an immutable account event, and an audit event. The action is rejected unless `FINANCIAL_LEDGER_WRITES_ENABLED=true`.
+- `recordManualAdjustmentAction` requires two distinct accounts with an identical token/network/contract identity, a positive integer base-unit amount, a reference, a reason, an idempotency key, admin access, and the same ledger-write gate. It writes a new balanced transaction and audit row; it does not edit account balances or authorize user earnings/withdrawals.
+- Rule proposal and decision actions create immutable history. Approval requires `BUSINESS_RULE_APPROVALS_ENABLED=true`, a newer version, and a different admin than the proposer. Rejection can be recorded while approvals are disabled. Approval records are not a substitute for owner/legal/financial authorization.
+- Admin review cannot mark real deposit records `CONFIRMED`, withdrawal records `APPROVED`/`PAID`, or alter verified ledger entries. The simulator cannot verify blockchain evidence or initiate transfers.
 
 Page data and server-action validation are enforced on the server. Financial fields use integer token base units and require explicit asset/network/token identity before verified ledger summaries are shown.

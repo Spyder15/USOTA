@@ -1,8 +1,11 @@
 import "server-only";
+import { alias } from "drizzle-orm/pg-core";
 import { count, desc, eq, ilike } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   depositRecords,
+  auditLogs,
+  financialLedgerEntries,
   kycSubmissions,
   users,
   withdrawalRecords,
@@ -106,4 +109,47 @@ export async function getAdminFinancialRecords() {
   ]);
 
   return { deposits, withdrawals };
+}
+
+export async function getAdminLedgerData() {
+  const auditActor = alias(users, "audit_actor");
+  const [ledgerEntries, auditHistory] = await Promise.all([
+    getDb()
+      .select({
+        id: financialLedgerEntries.id,
+        userName: users.name,
+        email: users.email,
+        entryType: financialLedgerEntries.entryType,
+        status: financialLedgerEntries.status,
+        amountBaseUnits: financialLedgerEntries.amountBaseUnits,
+        assetCode: financialLedgerEntries.assetCode,
+        tokenDecimals: financialLedgerEntries.tokenDecimals,
+        network: financialLedgerEntries.network,
+        referenceType: financialLedgerEntries.referenceType,
+        referenceId: financialLedgerEntries.referenceId,
+        createdAt: financialLedgerEntries.createdAt,
+      })
+      .from(financialLedgerEntries)
+      .innerJoin(users, eq(financialLedgerEntries.userId, users.id))
+      .orderBy(desc(financialLedgerEntries.createdAt))
+      .limit(200),
+    getDb()
+      .select({
+        id: auditLogs.id,
+        actorUserId: auditLogs.actorUserId,
+        actorName: auditActor.name,
+        actorEmail: auditActor.email,
+        action: auditLogs.action,
+        targetType: auditLogs.targetType,
+        targetId: auditLogs.targetId,
+        metadata: auditLogs.metadata,
+        createdAt: auditLogs.createdAt,
+      })
+      .from(auditLogs)
+      .leftJoin(auditActor, eq(auditLogs.actorUserId, auditActor.id))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(200),
+  ]);
+
+  return { ledgerEntries, auditHistory };
 }

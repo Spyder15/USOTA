@@ -9,9 +9,13 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:unit": "vitest run src/lib src/server",
+    "test:integration": "vitest run src/db/integration.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:seed": "tsx scripts/seed.ts"
+    "db:seed": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed.ts",
+    "db:bootstrap-admin": "NODE_OPTIONS=--conditions=react-server tsx scripts/bootstrap-admin.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.29",
@@ -26,6 +30,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
+    "@playwright/test": "^1.65.1",
     "@types/node": "^24.10.1",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.2.7",

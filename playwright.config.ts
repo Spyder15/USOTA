@@ -1,0 +1,41 @@
+import { loadEnvConfig } from "@next/env";
+import { defineConfig, devices } from "@playwright/test";
+
+loadEnvConfig(process.cwd());
+
+const port = process.env.E2E_PORT ?? "3100";
+const baseURL = `http://127.0.0.1:${port}`;
+process.env.BETTER_AUTH_URL = baseURL;
+process.env.APP_URL = baseURL;
+
+export default defineConfig({
+  testDir: "./e2e",
+  testMatch: "**/*.spec.ts",
+  fullyParallel: false,
+  forbidOnly: Boolean(process.env.CI),
+  retries: process.env.CI ? 1 : 0,
+  workers: 1,
+  reporter: "list",
+  use: {
+    baseURL,
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+    actionTimeout: 10_000,
+  },
+  projects: [
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"] },
+    },
+  ],
+  webServer: {
+    command: `npm run dev -- --hostname 127.0.0.1 --port ${port}`,
+    env: {
+      USOTA_E2E_TEST: "true",
+      NEXT_DIST_DIR: ".next-e2e",
+    },
+    url: baseURL,
+    timeout: 120_000,
+    reuseExistingServer: false,
+  },
+});

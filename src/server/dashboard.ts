@@ -1,5 +1,5 @@
 import "server-only";
-import { desc, eq } from "drizzle-orm";
+import { count, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   businessRules,
@@ -12,13 +12,21 @@ import { decryptPii, getPiiEncryptionKey } from "@/lib/pii";
 
 export async function getDashboardData(userId: string) {
   const db = getDb();
-  const [userRows, deposits, withdrawals, ledgerEntries] = await Promise.all([
+  const [
+    userRows,
+    deposits,
+    withdrawals,
+    ledgerEntries,
+    directReferrals,
+    directReferralCountRows,
+  ] = await Promise.all([
     db
       .select({
         id: users.id,
         name: users.name,
         email: users.email,
         phone: users.phone,
+        referralCode: users.referralCode,
         role: users.role,
         accountStatus: users.accountStatus,
         kycStatus: users.kycStatus,
@@ -73,6 +81,20 @@ export async function getDashboardData(userId: string) {
       .where(eq(financialLedgerEntries.userId, userId))
       .orderBy(desc(financialLedgerEntries.createdAt))
       .limit(200),
+    db
+      .select({
+        id: users.id,
+        name: users.name,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .where(eq(users.referredById, userId))
+      .orderBy(desc(users.createdAt))
+      .limit(200),
+    db
+      .select({ value: count() })
+      .from(users)
+      .where(eq(users.referredById, userId)),
   ]);
 
   const user = userRows[0] ?? null;
@@ -88,6 +110,8 @@ export async function getDashboardData(userId: string) {
     deposits,
     withdrawals,
     ledgerEntries,
+    directReferrals,
+    directReferralCount: directReferralCountRows[0]?.value ?? 0,
   };
 }
 
