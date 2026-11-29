@@ -57,7 +57,10 @@ export async function updateServiceRequestAction(formData: FormData) {
     const nextAssignee = parsed.data.assignedToId || null;
     const assignmentChanged = current.assignedToId !== nextAssignee;
     if (assignmentChanged) {
-      if (!isAdminRole(actor.user.role) && nextAssignee !== actor.user.id) {
+      if (
+        !isAdminRole(actor.user.role) &&
+        (current.assignedToId !== null || nextAssignee !== actor.user.id)
+      ) {
         return "assignment-forbidden";
       }
       if (nextAssignee) {
@@ -91,23 +94,25 @@ export async function updateServiceRequestAction(formData: FormData) {
       })
       .where(eq(serviceRequests.id, current.id));
 
-    if (statusChanged || assignmentChanged) {
+    await tx.insert(serviceRequestEvents).values({
+      id: randomUUID(),
+      serviceRequestId: current.id,
+      eventType: statusChanged ? "STATUS_UPDATED" : "CLIENT_MESSAGE",
+      visibility: "CLIENT",
+      actorUserId: actor.user.id,
+      fromStatus: statusChanged ? current.status : null,
+      toStatus: statusChanged ? parsed.data.status : null,
+      message: parsed.data.clientMessage,
+      createdAt: now,
+    });
+    if (statusChanged && parsed.data.status === "COMPLETED") {
       await tx.insert(serviceRequestEvents).values({
         id: randomUUID(),
         serviceRequestId: current.id,
-        eventType: statusChanged
-          ? parsed.data.status === "COMPLETED"
-            ? "OUTCOME_RECORDED"
-            : "STATUS_UPDATED"
-          : "CLIENT_MESSAGE",
+        eventType: "OUTCOME_RECORDED",
         visibility: "CLIENT",
         actorUserId: actor.user.id,
-        fromStatus: statusChanged ? current.status : null,
-        toStatus: statusChanged ? parsed.data.status : null,
-        message:
-          statusChanged && parsed.data.status === "COMPLETED"
-            ? parsed.data.outcome!.trim()
-            : parsed.data.clientMessage,
+        message: parsed.data.outcome!.trim(),
         createdAt: now,
       });
     }
@@ -202,7 +207,7 @@ export async function setOperationsRoleAction(formData: FormData) {
   const actor = await requireAdmin();
   const parsed = z
     .object({
-      userId: z.string().uuid(),
+      userId: z.string().min(1).max(128),
       role: z.enum(["user", "operations"]),
       reason: z.string().trim().min(10).max(500),
     })

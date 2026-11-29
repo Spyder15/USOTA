@@ -44,8 +44,8 @@ export function FlightSearchForm() {
     event.preventDefault();
     const activeLegs = legs.slice(0, visibleLegs);
     for (const [index, leg] of activeLegs.entries()) {
-      if (!leg.origin.trim() || !leg.destination.trim() || !leg.date) {
-        setError(`Complete all fields for flight ${index + 1}.`);
+      if (leg.origin.trim().length < 2 || leg.destination.trim().length < 2 || !leg.date) {
+        setError(`Enter cities or airports with at least two characters and a date for flight ${index + 1}.`);
         return;
       }
       if (leg.origin.trim().toLowerCase() === leg.destination.trim().toLowerCase()) {

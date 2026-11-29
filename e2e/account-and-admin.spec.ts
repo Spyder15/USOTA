@@ -10,11 +10,18 @@ function requiredEnv(name: string): string {
   return value;
 }
 
+function futureDate(days: number) {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
 test("travel enquiry lifecycle, client privacy and operations audit", async ({
   page,
   browser,
   baseURL,
 }) => {
+  test.setTimeout(90_000);
   if (!baseURL) throw new Error("Playwright baseURL must be configured.");
   await page.goto("/");
   await expect(page.getByRole("link", { name: "First Flight Fare home" }).first()).toBeVisible();
@@ -27,8 +34,8 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
   await origins.nth(0).fill("JFK");
   await origins.nth(1).fill("JFK");
   const dates = page.locator('input[type="date"]');
-  await dates.nth(0).fill("2027-01-10");
-  await dates.nth(1).fill("2027-01-15");
+  await dates.nth(0).fill(futureDate(30));
+  await dates.nth(1).fill(futureDate(35));
   await page.getByRole("button", { name: /Request travel assistance/i }).click();
   await expect(page.getByText("Origin and destination must be different.")).toBeVisible();
 
@@ -39,6 +46,7 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
   await expect(page).toHaveURL(/\/register\?next=/);
 
   const email = `travel-client-${randomUUID()}@firstflightfare.test`;
+  const otherEmail = `other-${randomUUID()}@firstflightfare.test`;
   const password = `Travel-Client-${randomUUID()}!`;
   const pool = new Pool({ connectionString: requiredEnv("DATABASE_URL") });
   const otherClientContext = await browser.newContext();
@@ -54,6 +62,14 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await page.getByLabel("Email address").fill(email);
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page).toHaveURL(/\/client\/requests\/new\?/);
+    const requestUrl = page.url();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.goto(`/login?next=${encodeURIComponent(new URL(requestUrl).pathname + new URL(requestUrl).search)}`);
+    await page.getByLabel("Email address").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/client\/requests\/new\?/);
     await expect(page.getByLabel("Request type")).toHaveValue("FLIGHT_SEARCH");
     await expect(page.getByLabel("Origin").first()).toHaveValue("JFK");
@@ -78,7 +94,7 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await otherClient.goto("/register");
     await otherClient.getByLabel("Full name").fill("Synthetic Other Client");
     await otherClient.getByLabel("Contact number").fill("+15555550198");
-    await otherClient.getByLabel("Email address").fill(`other-${randomUUID()}@firstflightfare.test`);
+    await otherClient.getByLabel("Email address").fill(otherEmail);
     await otherClient.getByLabel("Password").fill(password);
     await otherClient.getByRole("button", { name: "Create account" }).click();
     await expect(otherClient).toHaveURL(/\/client$/);
@@ -89,6 +105,22 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await expect(otherClient.getByRole("heading", { name: "Synthetic client itinerary enquiry" })).toHaveCount(0);
     await otherClient.goto("/operations");
     await expect(otherClient).toHaveURL(/\/forbidden$/);
+    for (const moduleKey of ["medical-billing", "logistics", "legal-process-outsourcing", "audit-process-outsourcing"]) {
+      await otherClient.goto(`/client/services/${moduleKey}`);
+      await expect(otherClient.getByText("This module does not accept requests or collect case data.")).toBeVisible();
+    }
+    await otherClient.goto("/client/requests/new");
+    await otherClient.getByLabel("Request type").selectOption("GROUP_TRAVEL");
+    await otherClient.getByLabel("Subject").fill("Other synthetic request");
+    await otherClient.getByLabel("What would you like help with?").fill("Another synthetic request for isolation testing.");
+    await otherClient.getByRole("button", { name: "Submit travel enquiry" }).click();
+    await expect(otherClient.getByRole("heading", { name: "Other synthetic request" })).toBeVisible();
+    await otherClient.locator('input[name="requestId"]').first().evaluate((element, value) => {
+      (element as HTMLInputElement).value = value;
+    }, requestId);
+    await otherClient.getByRole("textbox", { name: "Message" }).fill("An unauthorized cross-client message.");
+    await otherClient.getByRole("button", { name: "Add to request" }).click();
+    await expect(otherClient.getByRole("heading", { name: "We can’t find that page." })).toBeVisible();
 
     await adminPage.goto("/login");
     await adminPage.getByLabel("Email address").fill("admin@usota.test");
@@ -108,12 +140,52 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await expect(requestRow).toBeVisible();
     await requestRow.getByRole("link", { name: "Review" }).click();
     await expect(adminPage.getByRole("heading", { name: "Synthetic client itinerary enquiry" })).toBeVisible();
+    const adminId = (await pool.query('SELECT id FROM "user" WHERE email = $1', ["admin@usota.test"])).rows[0].id;
+    await adminPage.getByLabel("Assigned operator").selectOption(adminId);
     await adminPage.getByLabel("Status").selectOption("UNDER_REVIEW");
     await adminPage.getByLabel(/Client-visible update/).fill(
       "A travel operator is reviewing your enquiry.",
     );
+    let csrfStatus = 0;
+    await adminPage.route("**/operations/requests/**", async (route) => {
+      if (route.request().method() === "POST") {
+        const headers: Record<string, string> = { ...route.request().headers(), origin: "https://untrusted.invalid" };
+        delete headers["content-length"];
+        delete headers["host"];
+        const response = await adminContext.request.post(route.request().url(), {
+          headers,
+          data: route.request().postDataBuffer() ?? undefined,
+          maxRedirects: 0,
+        });
+        csrfStatus = response.status();
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
+    await adminPage.getByRole("button", { name: "Save case update" }).click();
+    await expect.poll(() => csrfStatus).toBeGreaterThanOrEqual(400);
+    await adminPage.unroute("**/operations/requests/**");
+    const beforeUpdate = await pool.query("SELECT status, assigned_to_id FROM service_requests WHERE id = $1", [requestId]);
+    expect(beforeUpdate.rows[0]).toEqual({ status: "SUBMITTED", assigned_to_id: null });
+    await adminPage.goto(`/operations/requests/${requestId}`);
+    await adminPage.getByLabel("Assigned operator").selectOption(adminId);
+    await adminPage.getByLabel("Status").selectOption("UNDER_REVIEW");
+    await adminPage.getByLabel(/Client-visible update/).fill("A travel operator is reviewing your enquiry.");
     await adminPage.getByRole("button", { name: "Save case update" }).click();
     await expect(adminPage.getByText(/Request update saved and recorded/)).toBeVisible();
+    await adminPage.getByLabel("Status").evaluate((element) => {
+      const select = element as HTMLSelectElement;
+      select.add(new Option("Invalid transition", "SUBMITTED"));
+      select.value = "SUBMITTED";
+    });
+    await adminPage.getByLabel(/Client-visible update/).fill("An invalid status transition attempt.");
+    await adminPage.getByRole("button", { name: "Save case update" }).click();
+    await expect(adminPage.getByText(/Update blocked/)).toBeVisible();
+    await expect(adminPage.getByLabel("Status")).toHaveValue("UNDER_REVIEW");
+    await adminPage.getByLabel(/Client-visible update/).fill("A second update without a status change.");
+    await adminPage.getByRole("button", { name: "Save case update" }).click();
+    await expect(adminPage.getByText("A second update without a status change.", { exact: true }).first()).toBeVisible();
 
     const internalNote = "Synthetic internal note for a browser test.";
     await adminPage.getByLabel("Internal note").fill(internalNote);
@@ -131,6 +203,7 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
       }).first(),
     ).toBeVisible();
     await expect(page.getByText(internalNote)).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Messages and updates" }).getByText("A second update without a status change.", { exact: true })).toBeVisible();
     await page.getByRole("textbox", { name: "Message" }).fill(
       "Synthetic client follow-up message for the browser test.",
     );
@@ -151,9 +224,151 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     expect(stored.rows[0]?.status).toBe("UNDER_REVIEW");
     expect(stored.rows[0]?.events).toBeGreaterThanOrEqual(4);
     expect(stored.rows[0]?.audit_events).toBeGreaterThanOrEqual(1);
+    const unauthorized = await pool.query(
+      "SELECT count(*)::int AS count FROM service_request_events WHERE service_request_id = $1 AND message = $2",
+      [requestId, "An unauthorized cross-client message."],
+    );
+    expect(unauthorized.rows[0].count).toBe(0);
+
+    await adminPage.goto("/operations/staff");
+    const staffRow = adminPage.locator("form").filter({ hasText: otherEmail });
+    await staffRow.getByLabel("Role").selectOption("operations");
+    await staffRow.getByLabel("Reason").fill("Synthetic browser test operations role.");
+    await staffRow.getByRole("button", { name: "Save role" }).click();
+    await expect(adminPage.getByText("Staff access updated.")).toBeVisible();
+    await otherClient.goto("/client");
+    await otherClient.getByRole("button", { name: "Sign out" }).click();
+    await expect(otherClient).toHaveURL(/\/login$/);
+    await otherClient.goto("/login");
+    await otherClient.getByLabel("Email address").fill(otherEmail);
+    await otherClient.getByLabel("Password").fill(password);
+    await otherClient.getByRole("button", { name: "Sign in" }).click();
+    await expect(otherClient).toHaveURL(/\/operations$/);
+    await otherClient.goto("/operations/staff");
+    await expect(otherClient).toHaveURL(/\/forbidden$/);
+    await otherClient.goto(`/operations/requests/${requestId}`);
+    const operatorId = (await pool.query('SELECT id FROM "user" WHERE email = $1', [otherEmail])).rows[0].id;
+    await otherClient.getByLabel(/Client-visible update/).fill("Attempted unauthorized reassignment.");
+    await otherClient.locator('input[name="assignedToId"]').evaluate((element, value) => {
+      (element as HTMLInputElement).value = value;
+    }, operatorId);
+    await otherClient.getByRole("button", { name: "Save case update" }).click();
+    await expect(otherClient.getByText(/Update blocked/)).toBeVisible();
+    const assignment = await pool.query("SELECT assigned_to_id FROM service_requests WHERE id = $1", [requestId]);
+    expect(assignment.rows[0].assigned_to_id).toBe(adminId);
+
+    await adminPage.goto(`/operations/requests/${requestId}`);
+    await adminPage.getByLabel("Assigned operator").selectOption(operatorId);
+    await adminPage.getByLabel(/Client-visible update/).fill("Your request has been assigned to an operator.");
+    await adminPage.getByRole("button", { name: "Save case update" }).click();
+    await expect(adminPage.getByText(/Request update saved and recorded/)).toBeVisible();
+    await otherClient.goto(`/operations/requests/${requestId}`);
+    await otherClient.getByLabel("Status").selectOption("IN_PROGRESS");
+    await otherClient.getByLabel(/Client-visible update/).fill("Your enquiry is now in progress.");
+    await otherClient.getByRole("button", { name: "Save case update" }).click();
+    await expect(otherClient.getByText(/Request update saved and recorded/)).toBeVisible();
+    await otherClient.getByLabel("Status").selectOption("COMPLETED");
+    await otherClient.getByLabel(/Client-visible update/).fill("The enquiry review has been completed.");
+    await otherClient.getByRole("button", { name: "Save case update" }).click();
+    await expect(otherClient.getByText(/Update blocked/)).toBeVisible();
+    await otherClient.getByLabel("Status").selectOption("COMPLETED");
+    await otherClient.getByLabel(/Client-visible update/).fill("The enquiry review has been completed.");
+    await otherClient.getByLabel(/Outcome summary/).fill("Synthetic case outcome: no booking was made.");
+    await otherClient.getByRole("button", { name: "Save case update" }).click();
+    await expect(otherClient.getByText(/Request update saved and recorded/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("COMPLETED", { exact: true })).toBeVisible();
+    await expect(page.getByText("Synthetic case outcome: no booking was made.")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+    for (const width of [390, 1280]) {
+      for (const [browserPage, paths] of [
+        [page, ["/client", "/client/requests", "/client/profile", "/client/services", `/client/requests/${requestId}`]],
+        [adminPage, ["/operations", "/operations/requests", "/operations/clients", "/operations/staff", `/operations/requests/${requestId}`]],
+      ] as const) {
+        await browserPage.setViewportSize({ width, height: 900 });
+        for (const path of paths) {
+          await browserPage.goto(path);
+          await expect(browserPage.locator("main:not([aria-busy])"), path).toBeVisible();
+          expect(await browserPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${path} at ${width}px`).toBe(true);
+        }
+      }
+    }
+    for (const moduleKey of ["medical-billing", "logistics", "legal-process-outsourcing", "audit-process-outsourcing"]) {
+      await adminPage.goto(`/operations/modules/${moduleKey}`);
+      await expect(adminPage.getByText("This module does not collect case data, accept requests or offer operational services.")).toBeVisible();
+    }
   } finally {
     await adminContext.close();
     await otherClientContext.close();
     await pool.end();
   }
+});
+
+test("public navigation, mobile menu and cross-origin auth protection", async ({ page, request }) => {
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const path of ["/", "/travel", "/corporate", "/about", "/contact", "/support", "/privacy", "/terms", "/login", "/register"]) {
+      const response = await page.goto(path);
+      expect(response?.status(), path).toBe(200);
+      await expect(page.locator("main"), path).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${path} at ${width}px`).toBe(true);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
+  await expect(page.getByRole("navigation", { name: "Mobile navigation" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("link", { name: "Travel Services" }).click();
+  await expect(page).toHaveURL(/\/travel$/);
+
+  const response = await request.post("/api/auth/sign-in/email", {
+    headers: { origin: "https://untrusted.invalid" },
+    data: { email: "synthetic@example.test", password: "invalid-password" },
+  });
+  expect(response.status()).toBe(403);
+});
+
+test("multi-city enquiry survives login and rejects invalid server input", async ({ page }) => {
+  const email = `multi-city-${randomUUID()}@firstflightfare.test`;
+  const password = `Travel-Client-${randomUUID()}!`;
+  await page.goto("/register");
+  await page.getByLabel("Full name").fill("Synthetic Multi City Client");
+  await page.getByLabel("Contact number").fill("+15555550197");
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/\/client$/);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Multi-city" }).click();
+  await page.getByRole("button", { name: /Add another flight/ }).click();
+  const airports = page.getByPlaceholder("City or airport");
+  for (const [index, airport] of ["JFK", "LHR", "LHR", "CDG", "CDG", "JFK"].entries()) {
+    await airports.nth(index).fill(airport);
+  }
+  for (let index = 0; index < 3; index++) {
+    await page.locator('input[type="date"]').nth(index).fill(futureDate(30 + index));
+  }
+  await page.getByRole("button", { name: /Request travel assistance/i }).click();
+  await expect(page).toHaveURL(/\/register\?next=/);
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/login\?next=/);
+  await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Origin")).toHaveCount(3);
+  await expect(page.getByLabel("Origin").nth(2)).toHaveValue("CDG");
+  await expect(page.getByLabel("Destination").nth(2)).toHaveValue("JFK");
+  await page.getByLabel("Trip type").selectOption("ONE_WAY");
+  await page.getByLabel("Trip type").selectOption("MULTI_CITY");
+  await expect(page.getByLabel("Origin")).toHaveCount(3);
+  await page.getByLabel("Subject").fill("Synthetic invalid itinerary");
+  await page.getByLabel("What would you like help with?").fill("Please review this synthetic multi-city itinerary.");
+  await page.locator('input[name="legsJson"]').evaluate((element) => {
+    (element as HTMLInputElement).value = "[]";
+  });
+  await page.getByRole("button", { name: "Submit travel enquiry" }).click();
+  await expect(page.getByText("Please review the request details and complete the required fields.")).toBeVisible();
 });

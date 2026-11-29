@@ -12,5 +12,7 @@ export default defineConfig([
     "node_modules/**",
     "src/db/migrations/meta/**",
     "coverage/**",
+    "test-results/**",
+    "playwright-report/**",
   ]),
 ]);

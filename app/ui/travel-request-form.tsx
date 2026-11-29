@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { createTravelRequestAction } from "@app/client/actions";
+import { travelRequestInputSchema } from "@/lib/service-request";
 
 type FormLeg = { origin: string; destination: string; date: string };
 type Props = {
@@ -33,7 +34,12 @@ export function TravelRequestForm({
 }: Props) {
   const [serviceType, setServiceType] = useState(initialServiceType);
   const [tripType, setTripType] = useState(initialTripType);
-  const [legs, setLegs] = useState(initialLegs);
+  const [error, setError] = useState("");
+  const [legs, setLegs] = useState(() =>
+    initialLegs.length >= 2
+      ? initialLegs
+      : [...initialLegs, { origin: "", destination: "", date: "" }],
+  );
   const flightRequest = serviceType === "FLIGHT_SEARCH";
   const activeLegCount = tripType === "ONE_WAY" ? 1 : tripType === "ROUND_TRIP" ? 2 : legs.length;
 
@@ -45,8 +51,27 @@ export function TravelRequestForm({
     );
   }
 
+  function validate(event: FormEvent<HTMLFormElement>) {
+    const formData = new FormData(event.currentTarget);
+    const result = travelRequestInputSchema.safeParse({
+      serviceType,
+      subject: formData.get("subject"),
+      message: formData.get("message"),
+      tripType: flightRequest ? tripType : undefined,
+      passengers: flightRequest ? formData.get("passengers") : undefined,
+      cabinClass: flightRequest ? formData.get("cabinClass") : undefined,
+      legs: flightRequest ? legs.slice(0, activeLegCount) : [],
+    });
+    if (!result.success) {
+      event.preventDefault();
+      setError(result.error.issues[0]?.message ?? "Please review your request.");
+      return;
+    }
+    setError("");
+  }
+
   return (
-    <form action={createTravelRequestAction} className="portal-form request-form">
+    <form action={createTravelRequestAction} className="portal-form request-form" onSubmit={validate}>
       <label>
         Request type
         <select
@@ -169,6 +194,7 @@ export function TravelRequestForm({
         This creates an enquiry only. It is not a booking, fare quote, ticket,
         payment request or confirmation.
       </div>
+      {error && <p aria-live="polite" className="form-message form-error">{error}</p>}
       <button className="button button-accent" type="submit">Submit travel enquiry</button>
     </form>
   );

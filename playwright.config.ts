@@ -3,6 +3,14 @@ import { defineConfig, devices } from "@playwright/test";
 
 loadEnvConfig(process.cwd());
 
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl || !["localhost", "127.0.0.1", "[::1]", "::1"].includes(new URL(databaseUrl).hostname)) {
+  throw new Error("Browser tests require a local loopback DATABASE_URL. Never run them against production.");
+}
+if (process.env.NODE_ENV === "production") {
+  throw new Error("Browser tests cannot run with NODE_ENV=production.");
+}
+
 const port = process.env.E2E_PORT ?? "3100";
 const baseURL = `http://127.0.0.1:${port}`;
 process.env.BETTER_AUTH_URL = baseURL;

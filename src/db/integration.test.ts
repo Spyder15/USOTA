@@ -960,4 +960,18 @@ describe("PostgreSQL schema and auth integration", () => {
       .limit(1);
     expect(retained[0]?.actorUserId).toBe(userId);
   });
+
+  it("rate-limits repeated sign-in attempts", async () => {
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const response = await requestAuth("/sign-in/email", "POST", {
+        email: "nonexistent@example.test",
+        password: "invalid-password",
+      });
+      statuses.push(response.status);
+      if (response.status === 429) break;
+    }
+    expect(statuses).toContain(401);
+    expect(statuses).toContain(429);
+  });
 });

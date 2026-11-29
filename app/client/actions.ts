@@ -174,6 +174,7 @@ export async function cancelClientRequestAction(formData: FormData) {
     const current = rows[0];
     if (
       !current ||
+      !["SUBMITTED", "AWAITING_CLIENT_INFORMATION"].includes(current.status) ||
       !canTransitionServiceRequest(current.status, "CANCELLED")
     ) {
       return false;

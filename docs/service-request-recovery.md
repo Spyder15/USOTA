@@ -6,6 +6,8 @@ Migration `0008_perpetual_invaders.sql` is an additive change. It creates travel
 
 The migration has been generated, checked into source control, and applied to local and production databases on 2026-11-29. Before production application, a PostgreSQL 18 custom-format backup was created and verified with `pg_restore --list`; it is retained outside the repository in operator session storage. For future shared-database migrations, the database owner must review the SQL, confirm the target, take and verify a restorable backup, and approve a maintenance window.
 
+The archive listing confirmed that the backup could be read; it did **not** test restoring it or establish durable encrypted storage. Transfer it using the approved secure procedure and test a restore to an isolated database before relying on it for recovery. Use a `pg_dump` major version at least as new as the PostgreSQL server.
+
 ## Local migration
 
 1. Confirm `DATABASE_URL` resolves to the intended local database.
@@ -39,3 +41,5 @@ The migration has no destructive down migration. If application code must be rol
 For a failed migration, stop writes and retain the exact migration identifier and sanitized database error. Inspect migration state and determine whether any statements committed; do not retry repeatedly or manually modify migration metadata. For disposable local data, restore a known local backup or recreate a fresh local database only after confirming the target. For shared/production data, preserve a forensic backup and have the database owner assess the partial state; correct it with a reviewed forward migration.
 
 Do not delete or edit case events to repair a request. Correct mistakes with a new authorized, audited event or a permitted state transition. A production database restore that discards requests or events requires explicit incident approval and documentation of the recovery point and lost updates.
+
+The request owner foreign key uses `ON DELETE RESTRICT`. The event actor foreign key uses `ON DELETE SET NULL`, but the immutable-event trigger blocks updates, including that nulling operation. Account deletion and privacy retention therefore need an approved design and forward migration; neither manually disabling the trigger nor deleting history is an acceptable routine workaround.

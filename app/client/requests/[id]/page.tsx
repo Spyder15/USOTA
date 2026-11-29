@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 const eventLabels: Record<string, string> = {
   REQUEST_SUBMITTED: "Request submitted",
-  CLIENT_MESSAGE: "Your message",
+  CLIENT_MESSAGE: "Message",
   STATUS_UPDATED: "Status updated",
   OUTCOME_RECORDED: "Operator update",
 };

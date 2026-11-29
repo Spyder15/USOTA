@@ -131,12 +131,26 @@ Apply checked-in migrations with `npm run db:migrate`. There is intentionally no
 | `npm run db:migrate` | Apply checked-in migrations |
 
 Browser tests need Playwright Chromium installed and a local migrated PostgreSQL database. They create synthetic test accounts and requests; do not run against production.
+The Playwright configuration rejects non-loopback database URLs and production `NODE_ENV`; it must still be run against a disposable local database, not a tunnel forwarding to production. Authentication throttling is relaxed only for the development browser-test server.
 
 ## Deployment and unresolved integrations
 
 The production site is **https://usota.vercel.app**, hosted on Vercel with Neon PostgreSQL. Commit `2902390` (`Transform app into First Flight Fare travel platform`) was deployed to production on 2026-11-29 after the database migration. The deployment was performed explicitly with the Vercel CLI; Git-based automatic deployment is not connected. The Vercel project still uses the internal name `usota`.
 
 The production homepage and login return HTTP 200; unauthenticated client and operations portal requests redirect to login. Payment processing, financial-ledger writes, business-rule approvals, simulated deposits, and KYC document collection were verified disabled in production. Keep these legacy capabilities disabled and out of the travel workflow.
+
+For a future release, obtain explicit push and deployment approval first. Confirm the release commit and clean worktree, ensure Vercel is authenticated and linked, and run:
+
+```sh
+git status --short --branch
+git push origin main
+npx vercel whoami
+npx vercel deploy --prod --yes
+```
+
+Verify the production URL, protected routes, Vercel deployment status, logs and approved feature gates after deployment. These audit/UX changes require no new database migration; do **not** run a production migration automatically. For a future migration, follow `docs/service-request-recovery.md`, including a verified backup and an isolated restore drill, and obtain separate production approval.
+
+Outstanding launch-readiness work includes MFA, email verification/recovery, a Content Security Policy, service-action abuse limits, an approved privacy/retention and account-deletion design, monitoring, and a durable encrypted backup with a tested restore. Itinerary details currently pass through URL query strings and should not include sensitive identity data. See `docs/security-checklist.md`.
 
 No live flight provider, GDS, reservation system, notification service, file storage, or payment processor is configured. A provider integration requires provider selection and contract/access credentials, endpoint and environment configuration, passenger-data scope, price/availability freshness rules, quote expiry, booking authorization, payment architecture, failure/retry handling, and end-to-end reconciliation. Until those decisions and tests exist, the application must continue to label the flow as an enquiry.
 

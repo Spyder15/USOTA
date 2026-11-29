@@ -127,7 +127,7 @@ export const serviceRequestUpdateSchema = z.object({
   requestId: z.string().uuid(),
   status: z.enum(serviceRequestStatuses),
   clientMessage: z.string().trim().min(10).max(4000),
-  assignedToId: z.string().uuid().optional().or(z.literal("")),
+  assignedToId: z.string().max(128).optional(),
   outcome: z.string().trim().max(4000).optional(),
 });
 

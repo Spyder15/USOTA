@@ -16,7 +16,14 @@ export default async function NewTravelRequestPage({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
-  const count = first(params, "tripType") === "ROUND_TRIP" ? 2 : first(params, "tripType") === "ONE_WAY" ? 1 : 2;
+  const tripType = first(params, "tripType");
+  const count = tripType === "ONE_WAY" ? 1 : tripType === "MULTI_CITY"
+    ? Math.max(2, ...Array.from({ length: 6 }, (_, index) =>
+        first(params, `leg${index + 1}Origin`) ||
+        first(params, `leg${index + 1}Destination`) ||
+        first(params, `leg${index + 1}Date`) ? index + 1 : 0,
+      ))
+    : 2;
   const initialLegs = Array.from({ length: count }, (_, index) => ({
     origin: first(params, `leg${index + 1}Origin`),
     destination: first(params, `leg${index + 1}Destination`),

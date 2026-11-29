@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canTransitionServiceRequest,
   createServiceRequestReference,
+  serviceRequestUpdateSchema,
   travelRequestInputSchema,
 } from "./service-request";
 
@@ -48,5 +49,15 @@ describe("service request workflow", () => {
         "12345678-0000-4000-8000-000000000000",
       ),
     ).toBe("FFF-202611-12345678");
+  });
+
+  it("accepts Better Auth text identifiers for assigned staff", () => {
+    const update = {
+      requestId: "12345678-0000-4000-8000-000000000000",
+      status: "UNDER_REVIEW",
+      clientMessage: "The enquiry is being reviewed.",
+    };
+    expect(serviceRequestUpdateSchema.safeParse({ ...update, assignedToId: "betterAuthTextIdentifier123" }).success).toBe(true);
+    expect(serviceRequestUpdateSchema.safeParse({ ...update, assignedToId: "x".repeat(129) }).success).toBe(false);
   });
 });
