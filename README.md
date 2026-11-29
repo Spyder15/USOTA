@@ -484,14 +484,9 @@ Vitest aliases `@/` to `src/`, `@app/` to `app/`, and `server-only` to the test 
 
 `npm run build` creates the Next.js production build and `npm run start` serves it. The repository currently has **no application Dockerfile, cloud-specific deployment manifest, CI pipeline, production email service, observability/alerting configuration, or production KYC storage adapter**. `compose.yaml` is for the local database only.
 
-The Vercel project `usota` has been created under the personal Vercel team, configured with the Next.js framework and Node.js 24.x, and this local checkout is linked to it. Its GitHub repository is not connected yet. **No production deployment has been made.** At the latest check, the new project's Production environment had no variables configured. Before deploying, add these values in Vercel Project Settings → Environment Variables (Production), without committing them:
+The Vercel project `usota` is under the personal Vercel team, configured for Next.js and Node.js 24.x, and linked to this checkout. The production deployment is live at **[https://usota.vercel.app](https://usota.vercel.app)**. It uses a Neon free-plan PostgreSQL database in `iad1`; migrations were applied without seeding users or financial data. Production `DATABASE_URL`, `AUTH_SECRET`, `BETTER_AUTH_URL`, and `PII_ENCRYPTION_KEY` are configured in Vercel, with secret values held there and not committed to this repository. Payment, ledger-write, business-rule approval, KYC upload/privacy/compliance/passport, and simulated-deposit gates are explicitly false. No simulator signing key is configured in production.
 
-- `DATABASE_URL`: production PostgreSQL connection string with TLS enabled.
-- `AUTH_SECRET`: unique secret of at least 32 characters.
-- `BETTER_AUTH_URL`: the final HTTPS production URL for this project.
-- `PII_ENCRYPTION_KEY`: unique base64-encoded 32-byte key.
-
-Keep `PAYMENTS_ENABLED`, `FINANCIAL_LEDGER_WRITES_ENABLED`, and `BUSINESS_RULE_APPROVALS_ENABLED` false. Do not set simulator credentials in production; the code rejects the simulation provider outside development. After configuring the required values, verify their names with `vercel env ls --environment production` and deploy from the linked checkout with `vercel --prod`. The generated local Vercel OIDC credential is stored only in ignored `.env.local`; never commit or share it.
+At deployment verification, `/`, `/login`, and `/api/auth/get-session` returned HTTP 200; unauthenticated `/dashboard` and `/admin` redirected to `/login`. The production database schema exists and no seed data was added. No production admin account has been provisioned; admin pages require a separately designed secure first-admin process. The Vercel project is not connected to GitHub for automatic deployments, so future production releases must be deployed from the linked checkout with `vercel --prod` unless that integration is configured. The generated local Vercel OIDC credential is stored only in ignored `.env.local`; never commit or share it.
 
 Before any real customer onboarding or funds:
 
