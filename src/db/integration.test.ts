@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { randomBytes, randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { count, eq } from "drizzle-orm";
+import { count, eq, like } from "drizzle-orm";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { createAuth } from "@/lib/auth";
 import { consumeActionLimit } from "@/lib/action-rate-limit";
@@ -359,6 +359,45 @@ afterAll(async () => {
 });
 
 describe("PostgreSQL schema and auth integration", () => {
+  it("denies new sessions for suspended accounts and permits sign-in after reactivation", async () => {
+    const email = `suspended-${randomUUID()}@example.invalid`;
+    const password = `Synthetic-${randomUUID()}!`;
+    try {
+      const signup = await requestAuth("/sign-up/email", "POST", {
+        name: "Synthetic Suspended Member",
+        email,
+        password,
+        phone: "+15555550199",
+      });
+      expect(signup.status).toBe(200);
+      const { user } = await signup.json() as { user: { id: string } };
+      const cookie = signup.headers.get("set-cookie")?.split(";")[0];
+      expect(cookie).toBeTruthy();
+      await db.update(users).set({ accountStatus: "SUSPENDED" }).where(eq(users.id, user.id));
+      const existing = await requestAuth("/get-session", "GET", undefined, cookie);
+      expect(existing.status).toBe(403);
+      const passwordChange = await requestAuth("/change-password", "POST", {
+        currentPassword: password,
+        newPassword: `Replacement-${randomUUID()}!`,
+      }, cookie);
+      expect(passwordChange.status).toBe(403);
+      const signOut = await requestAuth("/sign-out", "POST", {}, cookie);
+      expect(signOut.status).toBe(200);
+      await db.delete(sessions).where(eq(sessions.userId, user.id));
+
+      const suspended = await requestAuth("/sign-in/email", "POST", { email, password });
+      expect(suspended.status).toBe(403);
+      expect(await db.select().from(sessions).where(eq(sessions.userId, user.id))).toHaveLength(0);
+
+      await db.update(users).set({ accountStatus: "ACTIVE" }).where(eq(users.id, user.id));
+      const active = await requestAuth("/sign-in/email", "POST", { email, password });
+      expect(active.status).toBe(200);
+    } finally {
+      await db.delete(rateLimit).where(like(rateLimit.key, "%|/sign-in/email"));
+      await db.delete(rateLimit).where(like(rateLimit.key, "%|/sign-up/email"));
+    }
+  });
+
   it("atomically limits actions by server-side account and resets after the window", async () => {
     const userId = randomUUID();
     const execute = (query: import("drizzle-orm").SQL) => db.execute(query);
@@ -997,6 +1036,40 @@ describe("PostgreSQL schema and auth integration", () => {
     }
     expect(statuses).toContain(401);
     expect(statuses).toContain(429);
+  });
+
+  it("does not let spoofed client IP headers bypass sign-in limits", async () => {
+    const signInKey = like(rateLimit.key, "%|/sign-in/email");
+    await db.delete(rateLimit).where(signInKey);
+    try {
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const spoofedIp = `203.0.113.${attempt + 1}`;
+        const response = await auth.handler(new Request(`${baseURL}/api/auth/sign-in/email`, {
+          method: "POST",
+          headers: {
+            origin: baseURL,
+            "content-type": "application/json",
+            "x-forwarded-for": spoofedIp,
+            "x-real-ip": spoofedIp,
+            "cf-connecting-ip": spoofedIp,
+          },
+          body: JSON.stringify({
+            email: "nonexistent@example.test",
+            password: "invalid-password",
+          }),
+        }));
+        statuses.push(response.status);
+        if (response.status === 429) break;
+      }
+      expect(statuses).toContain(401);
+      expect(statuses).toContain(429);
+      const buckets = await db.select().from(rateLimit).where(signInKey);
+      expect(buckets).toHaveLength(1);
+      expect(buckets[0].key).not.toContain("203.0.113.");
+    } finally {
+      await db.delete(rateLimit).where(signInKey);
+    }
   });
 
   it("rate-limits registration and password-recovery endpoints", async () => {

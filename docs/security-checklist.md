@@ -29,12 +29,13 @@
 - [ ] Add email verification, password recovery delivery and an approved authorized account recovery process. Authentication endpoints have limits, but no password-reset email provider is configured.
 - [ ] Review client/operations/admin permissions using separate least-privilege accounts and verify cross-client data isolation.
 - [ ] Use distinct migration-owner and least-privilege runtime database credentials; take and restore-test backups before migration.
-- [ ] Select an approved encrypted, access-controlled durable backup destination and test a production-compatible restore. A synthetic local PostgreSQL 17 dump was restored successfully to a separate disposable database, but that does not verify the historical production archive or production durability.
+- [ ] Approve and configure encrypted, access-controlled durable backup, independent key custody and recurring restore drills. Historical and recent production archives were restored in isolated local operator drills; session-only artifacts and same-host key custody do not establish durable recovery. See `service-request-recovery.md`.
 - [ ] Configure production monitoring, incident response, access logging, backup/restore drills and dependency/security scanning.
 - [ ] Validate the additive service-request migration and application against the actual managed PostgreSQL version before rollout.
 - [ ] Define support staffing, escalation, notification and operational audit-retention policies.
 - [ ] Select and review a flight provider/GDS, booking/payment boundaries and passenger-data handling before claiming live search or accepting bookings.
 - [ ] Perform independent security, accessibility, privacy and load reviews appropriate to the confirmed launch scope.
+- [ ] Validate certificate and hostname verification for migration tooling independently of the runtime PostgreSQL TLS guard; the migration CLI reads its own `DATABASE_URL`.
 
 Travel requests must remain enquiries until flight, booking, ticketing and payment integrations are explicitly implemented and approved. Do not collect passport/payment-card data or enable legacy financial/KYC features as part of this rebrand.
 

@@ -50,10 +50,10 @@ This register separates implemented behavior, planned scope, and unresolved owne
 
 Client request records are private to the client and authorized operations personnel. Sensitive operations are server-authorized and audited. Internal notes are not client-visible. Do not collect passport, payment-card or special-category personal data in free text or add uploads without approved storage, access, retention and deletion controls.
 
-Production deployment must use unique secrets, TLS, least-privilege database credentials, backups and recovery verification, monitoring, incident response, and an approved retention/deletion plan. Admin MFA, email verification and password recovery remain unconfigured.
+Production deployment must use unique secrets, TLS, least-privilege database credentials, backups and recovery verification, monitoring, incident response, and an approved retention/deletion plan. Privileged MFA is implemented in the security release but requires production migration and controlled enrollment; lost-factor recovery, email verification and password recovery delivery remain unconfigured.
 
 Legacy financial and KYC data are intentionally retained. The rebrand does not authorize deleting data, activating financial writes, displaying old balances in the travel portal, or repurposing collected data for BPO requests.
 
 ## Delivery state
 
-Migration `0008_perpetual_invaders.sql` is additive and was applied to local and production databases on 2026-11-29 after a verified production backup. Commit `2902390` is deployed at `https://usota.vercel.app`; production payment, ledger-write, rule-approval, simulated-deposit and KYC-document gates remain disabled. See `README.md` for setup/deployment details and `docs/service-request-recovery.md` for recovery guidance.
+Migration `0008_perpetual_invaders.sql` is additive and was applied to local and production databases on 2026-11-29 after an archive-list check of a production backup. That historical archive was subsequently restored locally; neither it nor the later local production-snapshot drill establishes approved durable backup and key custody. Commit `8abf807` was subsequently deployed to `https://usota.vercel.app`; production payment, ledger-write, rule-approval, simulated-deposit and KYC-document gates remain disabled. See `README.md` for setup/deployment details and `docs/service-request-recovery.md` for recovery guidance.

@@ -21,6 +21,9 @@ import {
   travelRequestInputSchema,
 } from "@/lib/service-request";
 import { getServiceModule } from "@/modules";
+import { isMysqlTravelEnabled } from "@/db/mysql-travel";
+import { isExperimentalMysqlIdentityEnabled } from "@/db/mysql-auth";
+import { mysqlCancelRequest, mysqlClientMessage, mysqlCreateRequest, mysqlUpdateClientProfile } from "@/server/mysql-travel";
 
 function formString(data: FormData, key: string) {
   const value = data.get(key);
@@ -73,6 +76,15 @@ export async function createTravelRequestAction(formData: FormData) {
           legs: parsed.data.legs,
         }
       : null;
+  if (isMysqlTravelEnabled()) {
+    const requestId = await mysqlCreateRequest(session.user.id, {
+      serviceType: parsed.data.serviceType, subject: parsed.data.subject,
+      message: parsed.data.message, tripDetails,
+    });
+    revalidatePath("/client");
+    revalidatePath("/client/requests");
+    redirect(`/client/requests/${requestId}?created=1`);
+  }
   const db = getDb();
   await db.transaction(async (tx) => {
     await tx.insert(serviceRequests).values({
@@ -117,6 +129,11 @@ export async function addClientRequestMessageAction(formData: FormData) {
     });
   if (!parsed.success) redirect("/client/requests?error=invalid");
 
+  if (isMysqlTravelEnabled()) {
+    if (!(await mysqlClientMessage(session.user.id, parsed.data.requestId, parsed.data.message))) notFound();
+    revalidatePath(`/client/requests/${parsed.data.requestId}`);
+    redirect(`/client/requests/${parsed.data.requestId}?message=sent`);
+  }
   const db = getDb();
   const inserted = await db.transaction(async (tx) => {
     const owned = await tx
@@ -159,6 +176,13 @@ export async function cancelClientRequestAction(formData: FormData) {
   const requestId = z.string().uuid().safeParse(formString(formData, "requestId"));
   if (!requestId.success) redirect("/client/requests?error=invalid");
 
+  if (isMysqlTravelEnabled()) {
+    if (!(await mysqlCancelRequest(session.user.id, requestId.data))) {
+      redirect(`/client/requests/${requestId.data}?error=not-cancellable`);
+    }
+    revalidatePath("/client/requests");
+    redirect(`/client/requests/${requestId.data}?cancelled=1`);
+  }
   const db = getDb();
   const cancelled = await db.transaction(async (tx) => {
     const rows = await tx
@@ -220,6 +244,15 @@ export async function updateClientProfileAction(formData: FormData) {
     });
   if (!parsed.success) redirect("/client/profile?error=invalid");
 
+  if (isExperimentalMysqlIdentityEnabled()) {
+    const updated = await mysqlUpdateClientProfile(
+      session.user.id, parsed.data.name, encryptPii(parsed.data.phone, getPiiEncryptionKey()),
+    );
+    if (!updated) redirect("/client/profile?error=not-found");
+    revalidatePath("/client");
+    revalidatePath("/client/profile");
+    redirect("/client/profile?updated=1");
+  }
   const db = getDb();
   const updated = await db.transaction(async (tx) => {
     const result = await tx

@@ -1,11 +1,19 @@
 import "server-only";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { APIError } from "better-auth/api";
 import { getAuth } from "@/lib/auth";
 import { isAdminRole, isOperationsRole } from "@/lib/authorization";
 
 export async function getCurrentSession() {
-  return getAuth().api.getSession({ headers: await headers() });
+  try {
+    return await getAuth().api.getSession({ headers: await headers() });
+  } catch (error) {
+    if (error instanceof APIError && error.body?.code === "ACCOUNT_SUSPENDED") {
+      redirect("/account-suspended");
+    }
+    throw error;
+  }
 }
 
 export async function requireUser() {

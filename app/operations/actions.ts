@@ -20,6 +20,9 @@ import {
   canTransitionServiceRequest,
   serviceRequestUpdateSchema,
 } from "@/lib/service-request";
+import { isMysqlTravelEnabled } from "@/db/mysql-travel";
+import { isExperimentalMysqlIdentityEnabled } from "@/db/mysql-auth";
+import { mysqlInternalNote, mysqlSetOperationsRole, mysqlUpdateRequest } from "@/server/mysql-travel";
 
 function formString(data: FormData, key: string) {
   const value = data.get(key);
@@ -38,6 +41,17 @@ export async function updateServiceRequestAction(formData: FormData) {
   });
   if (!parsed.success) redirect("/operations/requests?error=invalid");
 
+  if (isMysqlTravelEnabled()) {
+    const result = await mysqlUpdateRequest(actor.user, parsed.data);
+    revalidatePath("/operations");
+    revalidatePath("/operations/requests");
+    revalidatePath(`/operations/requests/${parsed.data.requestId}`);
+    revalidatePath("/client/requests");
+    revalidatePath(`/client/requests/${parsed.data.requestId}`);
+    redirect(result === "updated"
+      ? `/operations/requests/${parsed.data.requestId}?updated=1`
+      : `/operations/requests/${parsed.data.requestId}?error=${result}`);
+  }
   const db = getDb();
   const result = await db.transaction(async (tx) => {
     const rows = await tx
@@ -177,6 +191,11 @@ export async function addInternalNoteAction(formData: FormData) {
     });
   if (!parsed.success) redirect("/operations/requests?error=invalid");
 
+  if (isMysqlTravelEnabled()) {
+    await mysqlInternalNote(actor.user.id, parsed.data.requestId, parsed.data.message);
+    revalidatePath(`/operations/requests/${parsed.data.requestId}`);
+    redirect(`/operations/requests/${parsed.data.requestId}?note=added`);
+  }
   const db = getDb();
   await db.transaction(async (tx) => {
     const exists = await tx
@@ -226,6 +245,12 @@ export async function setOperationsRoleAction(formData: FormData) {
     redirect("/operations/staff?error=self");
   }
 
+  if (isExperimentalMysqlIdentityEnabled()) {
+    const changed = await mysqlSetOperationsRole(actor.user.id, parsed.data.userId, parsed.data.role, parsed.data.reason);
+    revalidatePath("/operations/staff");
+    revalidatePath("/operations");
+    redirect(changed ? "/operations/staff?updated=1" : "/operations/staff?error=not-found");
+  }
   const db = getDb();
   const changed = await db.transaction(async (tx) => {
     const targetRows = await tx

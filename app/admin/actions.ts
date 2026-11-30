@@ -9,6 +9,7 @@ import {
   auditLogs,
   depositRecords,
   kycSubmissions,
+  sessions,
   users,
   withdrawalRecords,
 } from "@/db/schema";
@@ -69,6 +70,10 @@ export async function setUserAccountStatus(formData: FormData) {
       .returning({ id: users.id });
     if (updated.length === 0) {
       return false;
+    }
+
+    if (parsed.data.status === "SUSPENDED") {
+      await tx.delete(sessions).where(eq(sessions.userId, parsed.data.userId));
     }
 
     await tx.insert(auditLogs).values({

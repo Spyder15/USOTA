@@ -3,7 +3,11 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { auditLogs, sessions } from "@/db/schema";
-import { consumeActionLimit } from "@/lib/action-rate-limit";
+import { getExperimentalMysqlAuthDb, isExperimentalMysqlIdentityEnabled } from "@/db/mysql-auth";
+import { sessions as mysqlSessions } from "@/db/mysql-auth/schema";
+import { getTravelMysqlPool } from "@/db/mysql-travel";
+import { travelAudit } from "@/db/mysql-travel/schema";
+import { consumeActionLimit, consumeMysqlActionLimit } from "@/lib/action-rate-limit";
 import { getAuth } from "@/lib/auth";
 
 export const runtime = "nodejs";
@@ -30,8 +34,10 @@ export async function POST(request: Request) {
     ) return Response.json({ error: "Trusted devices are not supported." }, { status: 400 });
     const session = await getAuth().api.getSession({ headers: request.headers });
     if (session) {
-      const db = getDb();
-      if (!(await consumeActionLimit((query) => db.execute(query), session.user.id, "mfa"))) {
+      const allowed = isExperimentalMysqlIdentityEnabled()
+        ? await consumeMysqlActionLimit(getTravelMysqlPool(), session.user.id, "mfa")
+        : await consumeActionLimit((query) => getDb().execute(query), session.user.id, "mfa");
+      if (!allowed) {
         return Response.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
       }
     }
@@ -49,19 +55,27 @@ export async function POST(request: Request) {
     ) return response;
 
     const userId = body.user.id;
-    await getDb().transaction(async (tx) => {
-      await tx.update(sessions).set({ mfaVerified: true }).where(
-        and(eq(sessions.token, body.token as string), eq(sessions.userId, userId)),
-      );
-      await tx.insert(auditLogs).values({
-        id: randomUUID(),
-        actorUserId: userId,
-        action: path.endsWith("verify-backup-code") ? "MFA_RECOVERY_CODE_USED" : "MFA_CODE_VERIFIED",
-        targetType: "user",
-        targetId: userId,
-        metadata: {},
+    const action = path.endsWith("verify-backup-code") ? "MFA_RECOVERY_CODE_USED" : "MFA_CODE_VERIFIED";
+    if (isExperimentalMysqlIdentityEnabled()) {
+      await getExperimentalMysqlAuthDb().transaction(async (tx) => {
+        await tx.update(mysqlSessions).set({ mfaVerified: true }).where(
+          and(eq(mysqlSessions.token, body.token as string), eq(mysqlSessions.userId, userId)),
+        );
+        await tx.insert(travelAudit).values({
+          id: randomUUID(), actorUserId: userId, action, targetType: "user", targetId: userId,
+          metadata: {}, createdAt: new Date(),
+        });
       });
-    });
+    } else {
+      await getDb().transaction(async (tx) => {
+        await tx.update(sessions).set({ mfaVerified: true }).where(
+          and(eq(sessions.token, body.token as string), eq(sessions.userId, userId)),
+        );
+        await tx.insert(auditLogs).values({
+          id: randomUUID(), actorUserId: userId, action, targetType: "user", targetId: userId, metadata: {},
+        });
+      });
+    }
   }
   response.headers.set("Cache-Control", "no-store");
   return response;

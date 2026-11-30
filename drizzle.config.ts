@@ -1,5 +1,6 @@
 import { loadEnvConfig } from "@next/env";
 import { defineConfig } from "drizzle-kit";
+import { requireSafeMigrationUrl } from "./src/db/migration-url";
 
 loadEnvConfig(process.cwd());
 
@@ -15,6 +16,6 @@ export default defineConfig({
   out: "./src/db/migrations",
   dialect: "postgresql",
   dbCredentials: {
-    url: databaseUrl,
+    url: requireSafeMigrationUrl(databaseUrl),
   },
 });

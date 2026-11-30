@@ -9,8 +9,16 @@ import {
   users,
 } from "@/db/schema";
 import { decryptPii, getPiiEncryptionKey } from "@/lib/pii";
+import { isMysqlTravelEnabled } from "@/db/mysql-travel";
+import { isExperimentalMysqlIdentityEnabled } from "@/db/mysql-auth";
+import {
+  mysqlClientRequests, mysqlClientRequest, mysqlOverview, mysqlOperationsRequests,
+  mysqlOperationsRequest, mysqlRequestCounts, mysqlManageableAccounts,
+  mysqlClientProfile, mysqlOperationsClients, mysqlOperationsClient,
+} from "@/server/mysql-travel";
 
 export async function getClientServiceRequests(userId: string) {
+  if (isMysqlTravelEnabled()) return mysqlClientRequests(userId);
   return getDb()
     .select({
       id: serviceRequests.id,
@@ -29,6 +37,7 @@ export async function getClientServiceRequests(userId: string) {
 }
 
 export async function getClientServiceRequest(userId: string, requestId: string) {
+  if (isMysqlTravelEnabled()) return mysqlClientRequest(userId, requestId);
   const db = getDb();
   const rows = await db
     .select()
@@ -68,6 +77,7 @@ export async function getClientServiceRequest(userId: string, requestId: string)
 }
 
 export async function getOperationsOverview() {
+  if (isMysqlTravelEnabled()) return mysqlOverview();
   const db = getDb();
   const [total, submitted, inProgress, waiting, completed] = await Promise.all(
     [
@@ -104,6 +114,7 @@ const requestAssignee = alias(users, "service_request_assignee");
 const auditActor = alias(users, "service_request_audit_actor");
 
 export async function getOperationsServiceRequests() {
+  if (isMysqlTravelEnabled()) return mysqlOperationsRequests();
   return getDb()
     .select({
       id: serviceRequests.id,
@@ -130,6 +141,7 @@ export async function getOperationsServiceRequests() {
 }
 
 export async function getOperationsServiceRequest(requestId: string) {
+  if (isMysqlTravelEnabled()) return mysqlOperationsRequest(requestId);
   const db = getDb();
   const rows = await db
     .select({
@@ -200,6 +212,7 @@ export async function getOperationsServiceRequest(requestId: string) {
 }
 
 export async function getManageableAccounts() {
+  if (isExperimentalMysqlIdentityEnabled()) return mysqlManageableAccounts();
   return getDb()
     .select({
       id: users.id,
@@ -214,6 +227,11 @@ export async function getManageableAccounts() {
 }
 
 export async function getClientProfile(userId: string) {
+  if (isExperimentalMysqlIdentityEnabled()) {
+    const user = await mysqlClientProfile(userId);
+    if (!user) return null;
+    return { ...user, phone: user.phone ? decryptPii(user.phone, getPiiEncryptionKey()) : "" };
+  }
   const rows = await getDb()
     .select({
       id: users.id,
@@ -235,6 +253,7 @@ export async function getClientProfile(userId: string) {
 }
 
 export async function getOperationsClients(search = "") {
+  if (isExperimentalMysqlIdentityEnabled()) return mysqlOperationsClients(search);
   const db = getDb();
   const normalized = search.trim().slice(0, 100);
   const filter = normalized
@@ -246,6 +265,14 @@ export async function getOperationsClients(search = "") {
         ),
       )
     : eq(users.role, "user");
+  if (isMysqlTravelEnabled()) {
+    const clients = await db.select({
+      id: users.id, name: users.name, email: users.email,
+      accountStatus: users.accountStatus, createdAt: users.createdAt,
+    }).from(users).where(filter).orderBy(desc(users.createdAt)).limit(200);
+    const counts = await mysqlRequestCounts(clients.map((client) => client.id));
+    return clients.map((client) => ({ ...client, requestCount: counts.get(client.id) ?? 0 }));
+  }
   return db
     .select({
       id: users.id,
@@ -264,6 +291,7 @@ export async function getOperationsClients(search = "") {
 }
 
 export async function getOperationsClient(userId: string) {
+  if (isExperimentalMysqlIdentityEnabled()) return mysqlOperationsClient(userId);
   const db = getDb();
   const clientRows = await db
     .select({
@@ -278,6 +306,7 @@ export async function getOperationsClient(userId: string) {
     .limit(1);
   const client = clientRows[0];
   if (!client) return null;
+  if (isMysqlTravelEnabled()) return { client, requests: await mysqlClientRequests(client.id) };
   const requests = await db
     .select({
       id: serviceRequests.id,

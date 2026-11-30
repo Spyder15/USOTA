@@ -10,6 +10,12 @@ if (!databaseUrl || !["localhost", "127.0.0.1", "[::1]", "::1"].includes(new URL
 if (process.env.NODE_ENV === "production") {
   throw new Error("Browser tests cannot run with NODE_ENV=production.");
 }
+if (process.env.TRAVEL_DB_DRIVER === "mysql") {
+  const mysqlUrl = process.env.MYSQL_TRAVEL_URL;
+  if (!mysqlUrl || !["localhost", "127.0.0.1", "[::1]", "::1"].includes(new URL(mysqlUrl).hostname)) {
+    throw new Error("MySQL browser tests require a local loopback database.");
+  }
+}
 
 const port = process.env.E2E_PORT ?? "3100";
 const baseURL = `http://127.0.0.1:${port}`;

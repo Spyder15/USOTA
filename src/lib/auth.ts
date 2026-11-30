@@ -2,11 +2,14 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { drizzleAdapter, type DB } from "@better-auth/drizzle-adapter";
 import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { twoFactor } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
+import type { MySql2Database } from "drizzle-orm/mysql2";
 import { getDb } from "@/db";
 import { schema, users } from "@/db/schema";
+import { schema as mysqlAuthSchema, users as mysqlUsers } from "@/db/mysql-auth/schema";
+import { getExperimentalMysqlAuthDb, isExperimentalMysqlIdentityEnabled } from "@/db/mysql-auth";
 import { z } from "zod";
 import { encryptPii, getPiiEncryptionKey } from "@/lib/pii";
 
@@ -14,11 +17,15 @@ type AuthOptions = {
   database: DB;
   secret: string;
   baseURL: string;
+  experimentalMysql?: boolean;
 };
 
-export function createAuth({ database, secret, baseURL }: AuthOptions) {
+export function createAuth({ database, secret, baseURL, experimentalMysql = false }: AuthOptions) {
   if (secret.length < 32) {
     throw new Error("AUTH_SECRET must contain at least 32 characters.");
+  }
+  if (experimentalMysql && process.env.NODE_ENV === "production") {
+    throw new Error("Experimental MySQL authentication is unavailable in production.");
   }
 
   const trustedOrigin = new URL(baseURL).origin;
@@ -35,14 +42,26 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
     secret,
     trustedOrigins: [trustedOrigin],
     database: drizzleAdapter(database, {
-      provider: "pg",
-      schema,
+      provider: experimentalMysql ? "mysql" : "pg",
+      schema: experimentalMysql ? mysqlAuthSchema : schema,
       transaction: true,
     }),
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 12,
       maxPasswordLength: 128,
+    },
+    hooks: {
+      before: createAuthMiddleware(async (context) => {
+        if (context.path === "/sign-out") return;
+        const session = await getSessionFromCtx(context, { disableRefresh: true });
+        if (session?.user.accountStatus === "SUSPENDED") {
+          throw new APIError("FORBIDDEN", {
+            code: "ACCOUNT_SUSPENDED",
+            message: "Unable to sign in.",
+          });
+        }
+      }),
     },
     user: {
       additionalFields: {
@@ -90,6 +109,16 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
       },
     },
     databaseHooks: {
+      session: {
+        create: {
+          before: async (session, context) => {
+            const user = await context?.context.internalAdapter.findUserById(session.userId);
+            if (!user || !("accountStatus" in user) || user.accountStatus !== "ACTIVE") {
+              throw new APIError("FORBIDDEN", { message: "Unable to sign in." });
+            }
+          },
+        },
+      },
       user: {
         create: {
           before: async (user) => {
@@ -130,11 +159,17 @@ export function createAuth({ database, secret, baseURL }: AuthOptions) {
                   message: "The referral code cannot be changed.",
                 });
               }
-              const existing = await getDb()
-                .select({ referralCode: users.referralCode })
-                .from(users)
-                .where(eq(users.id, user.id))
-                .limit(1);
+              const existing = experimentalMysql
+                ? await (database as MySql2Database<typeof mysqlAuthSchema>)
+                    .select({ referralCode: mysqlUsers.referralCode })
+                    .from(mysqlUsers)
+                    .where(eq(mysqlUsers.id, user.id))
+                    .limit(1)
+                : await getDb()
+                    .select({ referralCode: users.referralCode })
+                    .from(users)
+                    .where(eq(users.id, user.id))
+                    .limit(1);
               data.referralCode = existing[0]?.referralCode;
             }
             return { data };
@@ -202,10 +237,12 @@ export function getAuth() {
     throw new Error("BETTER_AUTH_URL must be configured before authentication.");
   }
 
+  const experimentalMysql = isExperimentalMysqlIdentityEnabled();
   authInstance = createAuth({
-    database: getDb(),
+    database: experimentalMysql ? getExperimentalMysqlAuthDb() : getDb(),
     secret,
     baseURL,
+    experimentalMysql,
   });
   return authInstance;
 }

@@ -1,5 +1,8 @@
 import { createHmac, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { Pool } from "pg";
+import mysql, { type RowDataPacket } from "mysql2/promise";
 import { expect, test, type Page } from "@playwright/test";
 
 function totp(secret: string) {
@@ -24,8 +27,10 @@ async function enrollStaff(page: Page, email: string, password: string) {
   await page.getByRole("button", { name: "Begin setup" }).click();
   const secret = (await page.locator("code").first().textContent()) ?? "";
   const recoveryCode = (await page.locator("li code").first().textContent()) ?? "";
+  const secondRecoveryCode = (await page.locator("li code").nth(1).textContent()) ?? "";
   expect(secret).toBeTruthy();
   expect(recoveryCode).toBeTruthy();
+  expect(secondRecoveryCode).toBeTruthy();
   await page.getByLabel("Authenticator code").fill(totp(secret));
   await page.getByRole("button", { name: "Verify and sign in again" }).click();
   await expect(page).toHaveURL(/\/login$/);
@@ -37,7 +42,7 @@ async function enrollStaff(page: Page, email: string, password: string) {
   await page.getByLabel("Authenticator code").fill(totp(secret));
   await page.getByRole("button", { name: "Verify code" }).click();
   await expect(page).toHaveURL(/\/operations$/);
-  return { secret, recoveryCode };
+  return { secret, recoveryCode, secondRecoveryCode };
 }
 
 function requiredEnv(name: string): string {
@@ -59,7 +64,7 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
   browser,
   baseURL,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   if (!baseURL) throw new Error("Playwright baseURL must be configured.");
   await page.goto("/");
   await expect(page.getByRole("link", { name: "First Flight Fare home" }).first()).toBeVisible();
@@ -87,6 +92,30 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
   const otherEmail = `other-${randomUUID()}@firstflightfare.test`;
   const password = `Travel-Client-${randomUUID()}!`;
   const pool = new Pool({ connectionString: requiredEnv("DATABASE_URL") });
+  const mysqlPool = process.env.TRAVEL_DB_DRIVER === "mysql"
+    ? mysql.createPool({
+        uri: requiredEnv("MYSQL_TRAVEL_URL"),
+        serverPublicKey: readFileSync(requiredEnv("MYSQL_TRAVEL_RSA_PUBLIC_KEY_FILE")),
+      })
+    : null;
+  async function travelQuery(query: string, values: unknown[]) {
+    if (!mysqlPool) return pool.query(query, values);
+    const [rows] = await mysqlPool.query<RowDataPacket[]>(
+      query.replaceAll(/\$\d+/g, "?").replaceAll("::int", "").replaceAll("audit_logs", "travel_audit_logs"),
+      values,
+    );
+    return { rows };
+  }
+  async function identityQuery(query: string, values: unknown[]) {
+    if (process.env.EXPERIMENTAL_MYSQL_IDENTITY !== "true" || !mysqlPool) {
+      return pool.query(query, values);
+    }
+    const [rows] = await mysqlPool.query<RowDataPacket[]>(
+      query.replaceAll('"user"', "`user`").replaceAll(/\$\d+/g, "?"),
+      values,
+    );
+    return { rows };
+  }
   const otherClientContext = await browser.newContext();
   const otherClient = await otherClientContext.newPage();
   const adminContext = await browser.newContext();
@@ -102,7 +131,7 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await page.getByLabel("Email address").fill(email);
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Create account" }).click();
-    await expect(page).toHaveURL(/\/client\/requests\/new\?/);
+    await expect(page).toHaveURL(/\/client\/requests\/new\?/, { timeout: 15_000 });
     const requestUrl = page.url();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/login$/);
@@ -188,11 +217,45 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
       });
       expect(response.status()).toBe(attempt >= 4 ? 429 : 401);
     }
-    const blockedDisable = await adminContext.request.post("/api/auth/two-factor/disable", {
-      data: { password: requiredEnv("DEV_ADMIN_PASSWORD") },
-      headers: { origin: baseURL },
-    });
-    expect(blockedDisable.status()).toBe(403);
+    for (const endpoint of ["disable", "get-totp-uri", "generate-backup-codes"]) {
+      const blocked = await adminContext.request.post(`/api/auth/two-factor/${endpoint}`, {
+        data: { password: requiredEnv("DEV_ADMIN_PASSWORD") },
+        headers: { origin: baseURL },
+      });
+      expect(blocked.status(), endpoint).toBe(403);
+    }
+
+    const competingContexts = await Promise.all([browser.newContext(), browser.newContext()]);
+    try {
+      for (const context of competingContexts) {
+        const login = await context.request.post(`${baseURL}/api/auth/sign-in/email`, {
+          data: { email: "admin@usota.test", password: requiredEnv("DEV_ADMIN_PASSWORD") },
+          headers: { origin: baseURL },
+        });
+        expect(login.status()).toBe(200);
+        expect((await login.json()).twoFactorRedirect).toBe(true);
+      }
+      const attempts = await Promise.all(competingContexts.map((context) =>
+        context.request.post(`${baseURL}/api/auth/two-factor/verify-backup-code`, {
+          data: { code: adminMfa.secondRecoveryCode },
+          headers: { origin: baseURL },
+        }),
+      ));
+      expect(attempts.filter((response) => response.ok())).toHaveLength(1);
+      expect(attempts.filter((response) => !response.ok())).toHaveLength(1);
+      const sessions = await Promise.all(competingContexts.map(async (context) => {
+        const response = await context.request.get(`${baseURL}/api/auth/get-session`);
+        return response.json();
+      }));
+      expect(sessions.filter(Boolean)).toHaveLength(1);
+      const recoveryAuditQuery = "SELECT count(*)::int AS count FROM audit_logs WHERE action = $1";
+      const recoveryAudit = process.env.EXPERIMENTAL_MYSQL_IDENTITY === "true"
+        ? await travelQuery(recoveryAuditQuery, ["MFA_RECOVERY_CODE_USED"])
+        : await pool.query(recoveryAuditQuery, ["MFA_RECOVERY_CODE_USED"]);
+      expect(recoveryAudit.rows[0].count).toBe(1);
+    } finally {
+      await Promise.all(competingContexts.map((context) => context.close()));
+    }
     await adminPage.getByRole("button", { name: "Sign out" }).click();
     await adminPage.getByLabel("Email address").fill("admin@usota.test");
     await adminPage.getByLabel("Password").fill(requiredEnv("DEV_ADMIN_PASSWORD"));
@@ -225,8 +288,9 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     const requestRow = adminPage.getByRole("row").filter({ hasText: reference });
     await expect(requestRow).toBeVisible();
     await requestRow.getByRole("link", { name: "Review" }).click();
-    await expect(adminPage.getByRole("heading", { name: "Synthetic client itinerary enquiry" })).toBeVisible();
-    const adminId = (await pool.query('SELECT id FROM "user" WHERE email = $1', ["admin@usota.test"])).rows[0].id;
+    await expect(adminPage.getByRole("heading", { name: "Synthetic client itinerary enquiry" }))
+      .toBeVisible({ timeout: 15_000 });
+    const adminId = (await identityQuery('SELECT id FROM "user" WHERE email = $1', ["admin@usota.test"])).rows[0].id;
     await adminPage.getByLabel("Assigned operator").selectOption(adminId);
     await adminPage.getByLabel("Status").selectOption("UNDER_REVIEW");
     await adminPage.getByLabel(/Client-visible update/).fill(
@@ -252,7 +316,7 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await adminPage.getByRole("button", { name: "Save case update" }).click();
     await expect.poll(() => csrfStatus).toBeGreaterThanOrEqual(400);
     await adminPage.unroute("**/operations/requests/**");
-    const beforeUpdate = await pool.query("SELECT status, assigned_to_id FROM service_requests WHERE id = $1", [requestId]);
+    const beforeUpdate = await travelQuery("SELECT status, assigned_to_id FROM service_requests WHERE id = $1", [requestId]);
     expect(beforeUpdate.rows[0]).toEqual({ status: "SUBMITTED", assigned_to_id: null });
     await adminPage.goto(`/operations/requests/${requestId}`);
     await adminPage.getByLabel("Assigned operator").selectOption(adminId);
@@ -296,7 +360,7 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await page.getByRole("button", { name: "Add to request" }).click();
     await expect(page.getByText("Your message was added to the request.")).toBeVisible();
 
-    const stored = await pool.query(
+    const stored = await travelQuery(
       `SELECT sr.status,
               count(DISTINCT sre.id)::int AS events,
               count(DISTINCT al.id)::int AS audit_events
@@ -310,7 +374,7 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     expect(stored.rows[0]?.status).toBe("UNDER_REVIEW");
     expect(stored.rows[0]?.events).toBeGreaterThanOrEqual(4);
     expect(stored.rows[0]?.audit_events).toBeGreaterThanOrEqual(1);
-    const unauthorized = await pool.query(
+    const unauthorized = await travelQuery(
       "SELECT count(*)::int AS count FROM service_request_events WHERE service_request_id = $1 AND message = $2",
       [requestId, "An unauthorized cross-client message."],
     );
@@ -332,14 +396,14 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await otherClient.goto("/operations/staff");
     await expect(otherClient).toHaveURL(/\/forbidden$/);
     await otherClient.goto(`/operations/requests/${requestId}`);
-    const operatorId = (await pool.query('SELECT id FROM "user" WHERE email = $1', [otherEmail])).rows[0].id;
+    const operatorId = (await identityQuery('SELECT id FROM "user" WHERE email = $1', [otherEmail])).rows[0].id;
     await otherClient.getByLabel(/Client-visible update/).fill("Attempted unauthorized reassignment.");
     await otherClient.locator('input[name="assignedToId"]').evaluate((element, value) => {
       (element as HTMLInputElement).value = value;
     }, operatorId);
     await otherClient.getByRole("button", { name: "Save case update" }).click();
     await expect(otherClient.getByText(/Update blocked/)).toBeVisible();
-    const assignment = await pool.query("SELECT assigned_to_id FROM service_requests WHERE id = $1", [requestId]);
+    const assignment = await travelQuery("SELECT assigned_to_id FROM service_requests WHERE id = $1", [requestId]);
     expect(assignment.rows[0].assigned_to_id).toBe(adminId);
 
     await adminPage.goto(`/operations/requests/${requestId}`);
@@ -382,10 +446,25 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
       await adminPage.goto(`/operations/modules/${moduleKey}`);
       await expect(adminPage.getByText("This module does not collect case data, accept requests or offer operational services.")).toBeVisible();
     }
+    if (process.env.EXPERIMENTAL_MYSQL_IDENTITY !== "true") {
+      const clientId = (await identityQuery('SELECT id FROM "user" WHERE email = $1', [email])).rows[0].id;
+      await pool.query('UPDATE "user" SET account_status = $1 WHERE id = $2', ["SUSPENDED", clientId]);
+      await page.goto("/client");
+      await expect(page).toHaveURL(/\/account-suspended$/);
+      await pool.query('DELETE FROM "session" WHERE "userId" = $1', [clientId]);
+      const denied = await page.context().request.post("/api/auth/sign-in/email", {
+        headers: { origin: baseURL },
+        data: { email, password },
+      });
+      expect(denied.status()).toBe(403);
+      const sessionCount = await identityQuery('SELECT count(*)::int AS count FROM "session" WHERE "userId" = $1', [clientId]);
+      expect(sessionCount.rows[0].count).toBe(0);
+    }
   } finally {
     await staleContext.close();
     await adminContext.close();
     await otherClientContext.close();
+    await mysqlPool?.end();
     await pool.end();
   }
 });
@@ -410,12 +489,18 @@ test("public navigation, mobile menu and cross-origin auth protection", async ({
     });
   });
   const home = await page.goto("/");
-  const policy = home?.headers()["content-security-policy"] ?? "";
+  const headers = home?.headers() ?? {};
+  const policy = headers["content-security-policy"] ?? "";
   expect(policy).toContain("'nonce-");
+  expect(policy).toContain("'strict-dynamic'");
   expect(policy).toContain("object-src 'none'");
+  expect(headers["x-frame-options"]).toBe("DENY");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["cache-control"]).toContain("no-store");
   expect(await page.evaluate(() => "__cspInlineExecuted" in window)).toBe(false);
   await page.unroute("**/");
-  await page.goto("/");
+  const nextHome = await page.goto("/");
+  expect(nextHome?.headers()["content-security-policy"]).not.toBe(policy);
   await page.getByRole("button", { name: "Open navigation menu" }).click();
   await expect(page.getByRole("navigation", { name: "Mobile navigation" })).toBeVisible();
   await page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("link", { name: "Travel Services" }).click();
@@ -469,6 +554,37 @@ test("multi-city enquiry survives login and rejects invalid server input", async
   await page.locator('input[name="legsJson"]').evaluate((element) => {
     (element as HTMLInputElement).value = "[]";
   });
+
   await page.getByRole("button", { name: "Submit travel enquiry" }).click();
   await expect(page.getByText("Please review the request details and complete the required fields.")).toBeVisible();
+});
+
+test("hybrid identity reconciliation detects missing request owners", async () => {
+  test.skip(
+    process.env.TRAVEL_DB_DRIVER !== "mysql" || process.env.EXPERIMENTAL_MYSQL_IDENTITY === "true",
+    "Only applicable to the local hybrid backend.",
+  );
+  const pool = mysql.createPool({
+    uri: requiredEnv("MYSQL_TRAVEL_URL"),
+    serverPublicKey: readFileSync(requiredEnv("MYSQL_TRAVEL_RSA_PUBLIC_KEY_FILE")),
+  });
+  const id = randomUUID();
+  const runCheck = () => spawnSync(
+    "node_modules/.bin/tsx",
+    ["scripts/check-hybrid-identities.ts"],
+    { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "--conditions=react-server" } },
+  );
+  try {
+    expect(runCheck().status).toBe(0);
+    await pool.execute(
+      "INSERT INTO service_requests (id, reference, user_id, service_type, subject) VALUES (?, ?, ?, ?, ?)",
+      [id, `TEST-${id}`, `missing-${id}`, "GROUP_TRAVEL", "Synthetic orphan test"],
+    );
+    const result = runCheck();
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout).missingOwners).toBe(1);
+  } finally {
+    await pool.execute("DELETE FROM service_requests WHERE id = ?", [id]);
+    await pool.end();
+  }
 });

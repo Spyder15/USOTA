@@ -1,14 +1,18 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
-import { consumeActionLimit } from "@/lib/action-rate-limit";
+import { isExperimentalMysqlIdentityEnabled } from "@/db/mysql-auth";
+import { getTravelMysqlPool } from "@/db/mysql-travel";
+import { consumeActionLimit, consumeMysqlActionLimit } from "@/lib/action-rate-limit";
 
 export async function enforceActionRateLimit(
   userId: string,
   category: "client" | "operations",
 ) {
-  const db = getDb();
-  if (!(await consumeActionLimit((query) => db.execute(query), userId, category))) {
+  const allowed = isExperimentalMysqlIdentityEnabled()
+    ? await consumeMysqlActionLimit(getTravelMysqlPool(), userId, category)
+    : await consumeActionLimit((query) => getDb().execute(query), userId, category);
+  if (!allowed) {
     redirect("/rate-limited");
   }
 }

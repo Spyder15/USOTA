@@ -4,9 +4,9 @@ services:
     environment:
       POSTGRES_DB: usota_dev
       POSTGRES_USER: usota_dev
-      POSTGRES_PASSWORD: usota_dev_only
+      POSTGRES_PASSWORD: ${POSTGRES_DEV_PASSWORD:-}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - usota-postgres:/var/lib/postgresql/data
     healthcheck:
@@ -15,5 +15,25 @@ services:
       timeout: 5s
       retries: 10
 
+  mysql-travel:
+    image: mysql:8.4
+    profiles: ["mysql-travel"]
+    environment:
+      MYSQL_DATABASE: fff_travel_dev
+      MYSQL_USER: fff_travel_dev
+      MYSQL_PASSWORD: ${MYSQL_DEV_PASSWORD:-}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - fff-mysql-travel:/var/lib/mysql
+    command: --default-time-zone=+00:00
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
 volumes:
   usota-postgres:
+  fff-mysql-travel:

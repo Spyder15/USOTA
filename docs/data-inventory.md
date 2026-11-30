@@ -17,7 +17,20 @@ retention, legal holds, disclosure, deletion and processor contracts before laun
 | Legacy KYC metadata and encrypted files (`kyc_submissions`, `kyc_documents` and configured storage) | Legacy identity review, disabled by default; authorized owner upload and administrator document access only when explicit flags and encryption are configured. Travel requests do not accept documents. | Historical data may remain. Retention, deletion, storage location, backups and legal basis require approval. |
 | Legacy deposits, withdrawals, referral relationships, rule decisions, simulated events, investments and ledger tables | Retained prior-product history and audit integrity; the travel product does not activate financial processing. Access depends on legacy administrative controls and feature gates. | Financial and append-only foreign-key constraints can prevent deletion. Do not assume retention or remove history without an approved legal and technical plan. |
 | Itinerary query strings, application/security logs, IPs, user agents and infrastructure logs | Handoff and troubleshooting; browser user, hosting/database operators and authorized staff. URL details can enter browser history, referrers and proxy logs. Never add passport, payment or other sensitive information. | Provider-specific log access, locations, retention and deletion are undecided; inspect Vercel/Neon settings and implement log minimization. |
-| Database backups and encryption keys | Disaster recovery; restricted database/backup operators and key custodians. Backups may contain every category above, including legacy history. | No approved durable destination, retention, access policy, key escrow, deletion schedule or restore owner. Synthetic drill archive is local session storage, not a production backup. |
+| Database backups and encryption keys | Disaster recovery; restricted database/backup operators and key custodians. Backups may contain every category above, including legacy history. | No approved durable destination, retention, access policy, independent key escrow, deletion schedule or restore owner. Past production and synthetic restore drills used session storage, not an approved durable solution. |
+
+## Decisions requiring owner and legal approval
+
+| Decision | Required outcome before launch |
+| --- | --- |
+| Purposes and lawful bases | Approve purposes for each category, permitted use of legacy data, jurisdictions, processor contracts, privacy notice and prohibited sensitive-data collection. |
+| Retention and legal holds | Set periods, triggers, owners and holds separately for accounts, sessions/tokens, MFA, request content/events, audit/security logs, KYC files, financial records and backups. Determine how expiry and restoration interact with holds. |
+| Access, corrections and deletion | Approve identity verification, response timelines, export/correction process, escalation and exceptions; decide how to reconcile immutable events, restrictive foreign keys, financial history, anonymization and backup expiry. Design and review a forward migration before implementation. |
+| Data minimization and disclosure | Decide which staff roles can see each field, internal notes, logs and historic KYC/financial data; set redaction, query-string handling, disclosure and access-review rules. |
+| Backups and keys | Approve location, encryption, key custody, access, offsite immutability, retention/deletion, recovery objectives, drill frequency and handling of existing session artifacts. |
+| Incident and recovery | Approve incident notification and evidence retention, compromised account containment, staff identity proofing, MFA lost-factor recovery and secret rotation; assign accountable owners and backups. |
+
+No values, retention periods or deletion guarantees are implied by this register.
 
 Requests to access, correct or delete personal data need an owner-approved intake,
 identity-verification, response, legal-hold and escalation process. Migration `0008`

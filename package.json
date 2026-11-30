@@ -15,12 +15,15 @@
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed.ts",
     "db:bootstrap-admin": "NODE_OPTIONS=--conditions=react-server tsx scripts/bootstrap-admin.ts",
+    "db:check-hybrid-identities": "NODE_OPTIONS=--conditions=react-server tsx scripts/check-hybrid-identities.ts",
+    "db:import-synthetic-travel": "tsx scripts/import-synthetic-travel.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.29",
     "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",
+    "mysql2": "^3.26.0",
     "next": "^16.4.6",
     "pg": "^8.23.1",
     "react": "^19.3.1",
