@@ -40,6 +40,42 @@ credential and recreate the container using the protected configuration. Treat t
 previous value as exposed; do not reuse it. Its presence in existing Git history is not
 remedied by changing the working tree, and history must not be rewritten without approval.
 
+### Coordinated local credential rotation
+
+This procedure is a maintenance plan, not authorization to interrupt the shared database.
+An owner must identify the local database operator and coordinate a maintenance window
+with its users. Confirm the Docker context, Compose project, container and mounted volume
+are the intended local development resources; do not use production or staging. Take and
+restore-test a protected local backup first. Record the current container configuration
+and arrange access to the private application environment and a recovery operator.
+
+1. Generate a unique replacement password in an approved password manager. Update the
+   private local application connection and the private Compose environment securely;
+   never place the password in a command, terminal history, repository or log. URL-encode
+   it where a connection URL requires it. `POSTGRES_DEV_PASSWORD` initializes a new volume
+   only; setting it does not change the password stored in an existing volume.
+2. During the agreed window, connect locally using the authorized PostgreSQL administrator:
+
+   ```sh
+   docker compose --env-file .env.local exec postgres psql -U usota_dev -d usota_dev
+   ```
+
+   At the interactive `psql` prompt, use `\password usota_dev` and enter the new password
+   when prompted. Do not paste it as SQL or a shell argument. Exit `psql` afterward.
+3. After users have received the new private configuration, recreate only the PostgreSQL
+   service with the existing volume and the loopback binding:
+
+   ```sh
+   docker compose --env-file .env.local up -d --no-deps --force-recreate postgres
+   docker compose --env-file .env.local ps postgres
+   ```
+
+   Do not use `down -v`, delete the volume, or recreate other services. Verify the actual
+   published binding is loopback-only, then validate authenticated application access and
+   the migration journal against the local database without displaying connection values.
+   If access fails, stop and coordinate recovery using the verified backup and a fresh
+   replacement credential; do not restore the exposed password or delete database data.
+
 1. Confirm `DATABASE_URL` resolves to the intended local database.
 2. Ensure local PostgreSQL is available and the `.env.local` secrets are set.
 3. Generate and review a backup before applying schema changes. Use the procedure below
