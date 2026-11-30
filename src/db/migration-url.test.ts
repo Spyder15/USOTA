@@ -28,3 +28,13 @@ it("requires verified TLS for remote migration connections", () => {
   vi.stubEnv("NODE_TLS_REJECT_UNAUTHORIZED", "0");
   expect(() => requireSafeMigrationUrl(url)).toThrow("TLS certificate verification");
 });
+
+it("rejects hostname overrides that could bypass the local-only TLS exemption", () => {
+  for (const url of [
+    "postgresql://test:test@localhost/db?host=example.invalid",
+    "postgresql://test:test@localhost/db?%68ost=example.invalid",
+    "postgresql://test:test@example.invalid/db?sslmode=verify-full&host=other.invalid",
+  ]) {
+    expect(() => requireSafeMigrationUrl(url)).toThrow("must not override its hostname");
+  }
+});

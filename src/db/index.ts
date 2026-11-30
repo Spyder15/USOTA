@@ -21,6 +21,9 @@ export function requireVerifiedPostgresTls(connectionString: string) {
   if (!["postgres:", "postgresql:"].includes(url.protocol) || !url.hostname) {
     throw new Error("Production DATABASE_URL must be a PostgreSQL URL.");
   }
+  if (url.searchParams.has("host")) {
+    throw new Error("Production DATABASE_URL must not override its hostname.");
+  }
   if (
     url.searchParams.getAll("sslmode").some((mode) => !["require", "verify-full"].includes(mode)) ||
     url.searchParams.getAll("ssl").some((value) => !["true", "1"].includes(value))

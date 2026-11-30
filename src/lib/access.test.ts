@@ -41,4 +41,21 @@ describe("suspended account access", () => {
     getSession.mockRejectedValue(new Error("database unavailable"));
     await expect(requireUser()).rejects.toThrow("database unavailable");
   });
+
+  it.each([requireAdmin, requireOperationsUser])(
+    "requires enrollment and a verified MFA session for privileged access",
+    async (requireAccess) => {
+      getSession.mockResolvedValue({
+        user: { accountStatus: "ACTIVE", role: "admin", twoFactorEnabled: false },
+        session: { mfaVerified: false },
+      });
+      await expect(requireAccess()).rejects.toThrow("redirect:/mfa/setup");
+
+      getSession.mockResolvedValue({
+        user: { accountStatus: "ACTIVE", role: "admin", twoFactorEnabled: true },
+        session: { mfaVerified: false },
+      });
+      await expect(requireAccess()).rejects.toThrow("redirect:/mfa/verify");
+    },
+  );
 });

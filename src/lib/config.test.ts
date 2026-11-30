@@ -103,6 +103,8 @@ describe("required development secrets", () => {
     }
     expect(() => requireVerifiedPostgresTls("not a database URL with a secret"))
       .toThrow("Production DATABASE_URL must be a PostgreSQL URL.");
+    expect(() => requireVerifiedPostgresTls("postgres://user:password@example.invalid/db?host=other.invalid"))
+      .toThrow("must not override its hostname");
   });
 
   it("rejects globally disabled TLS verification in production", () => {

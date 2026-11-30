@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { count, eq, like } from "drizzle-orm";
-import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 import { createAuth } from "@/lib/auth";
 import { consumeActionLimit } from "@/lib/action-rate-limit";
 import { decryptPii } from "@/lib/pii";
@@ -359,6 +359,77 @@ afterAll(async () => {
 });
 
 describe("PostgreSQL schema and auth integration", () => {
+  it("fails closed on 0008 and supports authentication after applying 0009", async () => {
+    const isolated = new PGlite();
+    const migrationDirectory = new URL("./migrations/", import.meta.url);
+    const migrationFiles = (await readdir(migrationDirectory))
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    const apply = async (file: string) => {
+      const migration = await readFile(new URL(file, migrationDirectory), "utf8");
+      for (const statement of migration.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean)) {
+        await isolated.exec(statement);
+      }
+    };
+    const logError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const file of migrationFiles.filter((file) => file.startsWith("000") && file < "0009")) {
+        await apply(file);
+      }
+      const isolatedDb = drizzle(isolated, { schema });
+      const isolatedAuth = createAuth({
+        database: isolatedDb,
+        secret: randomBytes(32).toString("base64"),
+        baseURL,
+      });
+      const email = `migration-${randomUUID()}@example.invalid`;
+      const password = `Synthetic-${randomUUID()}!`;
+      const call = (path: string, method: "GET" | "POST", body?: object, cookie?: string) =>
+        isolatedAuth.handler(new Request(`${baseURL}/api/auth${path}`, {
+          method,
+          headers: {
+            origin: baseURL,
+            "content-type": "application/json",
+            ...(cookie ? { cookie } : {}),
+          },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        }));
+      const signupBody = { name: "Synthetic Migration Test", email, password, phone: "+15555550199" };
+
+      await expect(isolatedDb.select().from(schema.users).limit(1)).rejects.toThrow();
+      await expect(isolatedDb.select().from(schema.sessions).limit(1)).rejects.toThrow();
+      expect((await call("/sign-up/email", "POST", signupBody)).status).toBe(500);
+      expect((await call("/sign-in/email", "POST", { email, password })).status).toBe(500);
+      const before = await isolated.query<{ users: number; sessions: number }>(
+        'SELECT (SELECT count(*)::int FROM "user") AS users, (SELECT count(*)::int FROM "session") AS sessions',
+      );
+      expect(before.rows[0]).toEqual({ users: 0, sessions: 0 });
+
+      const mfaMigration = migrationFiles.find((file) => file.startsWith("0009_"));
+      if (!mfaMigration) throw new Error("Migration 0009 is missing.");
+      await apply(mfaMigration);
+      const signup = await call("/sign-up/email", "POST", signupBody);
+      expect(signup.status).toBe(200);
+      const signupCookie = signup.headers.get("set-cookie")?.split(";")[0];
+      expect(signupCookie).toBeTruthy();
+      expect((await call("/sign-out", "POST", {}, signupCookie)).status).toBe(200);
+
+      const login = await call("/sign-in/email", "POST", { email, password });
+      expect(login.status).toBe(200);
+      const loginCookie = login.headers.get("set-cookie")?.split(";")[0];
+      expect(loginCookie).toBeTruthy();
+      const session = await call("/get-session", "GET", undefined, loginCookie);
+      expect(session.status).toBe(200);
+      expect(await session.json()).toMatchObject({
+        user: { email, twoFactorEnabled: false },
+        session: { mfaVerified: false },
+      });
+    } finally {
+      logError.mockRestore();
+      await isolated.close();
+    }
+  });
+
   it("denies new sessions for suspended accounts and permits sign-in after reactivation", async () => {
     const email = `suspended-${randomUUID()}@example.invalid`;
     const password = `Synthetic-${randomUUID()}!`;

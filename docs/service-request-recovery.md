@@ -29,6 +29,41 @@ key are in owner-only session storage on the same host, not independent key cust
 No new production copy, transfer or restore is authorized by this runbook. Do not rely
 on session artifacts as the production recovery solution.
 
+## Candidate schema dependency and release gates
+
+The current candidate is **not compatible with an `0008` database**. Migration `0009`
+adds the `user.twoFactorEnabled` and `session.mfa_verified` columns, both non-null with
+false defaults, plus the `twoFactor` table, its cascading user foreign key and unique
+user index. The current Drizzle auth schema queries the new user and session columns
+and the MFA plugin uses the new table. In an isolated synthetic `0008` database,
+registration and login returned HTTP 500 without creating a user or session. The
+regression test applies `0009` to that database and verifies registration, login and
+session access afterward. Staff still require MFA enrollment and verification; do not
+disable those checks to make the application work on `0008`.
+
+The production deployment metadata identifies `8abf807`, whose repository tree has
+neither the nonce CSP proxy nor another CSP in Next configuration. Production homepage
+and login responses lack CSP. The candidate contains the proxy and its nonce was verified
+locally; this is not evidence that the candidate has reached production. A new isolated
+preview has not been verified: the existing Preview environment's database and secret
+isolation could not be established, and protected staging has no approved operator or
+guaranteed-expiry bypass. Do not bypass SSO or use production data to close this gap.
+
+| Gate | Required evidence before production migration and release |
+| --- | --- |
+| Backup and recovery | Owner-approved encrypted off-site destination, separate key custody, access and retention policy; recorded fresh backup and isolated restore drill by the designated operator |
+| Database | Recheck production identity, all journal hashes and schema; independently verify the migration-only credential, CA and hostname using `sslmode=verify-full` |
+| MFA and security | Approved staff enrollment and lost-factor recovery ownership; synthetic staging MFA, CSRF, CSP, ingress and rate-limit checks |
+| Operations | Named monitoring and recovery operators, maintenance window, alerting and an authorized rollback/containment plan |
+| Approval | Separate owner approvals for backup/restore, migration and the exact application release |
+
+After all gates pass, apply pending `0009` **once** through the existing migration
+command, verify its journal and schema, then deploy the exact verified application
+artifact and run the approved smoke tests. `0009` is not idempotent SQL: never rerun it
+blindly or edit the migration journal. A rollback to the old application removes the
+staff MFA gate; retain the additive schema and restrict privileged access or take the
+service offline under the approved recovery plan.
+
 ## Local migration
 
 The tracked development PostgreSQL password was previously committed and the running
@@ -597,7 +632,10 @@ to `verify-full`, and rejects insecure URL SSL settings and global TLS-verificat
 disablement. The migration CLI reads
 `DATABASE_URL` independently of the runtime guard. The current local Drizzle
 configuration refuses non-loopback migration URLs unless they specify exactly one
-`sslmode=verify-full`, omit `ssl`, and leave global TLS verification enabled.
+`sslmode=verify-full`, omit `ssl`, and leave global TLS verification enabled. Both
+the candidate's production runtime and migration guards reject a `host` query parameter: the
+PostgreSQL client otherwise lets it override the URL hostname, which could bypass the
+loopback-only migration TLS exemption or connect to an unintended target.
 This does not prove that the configured CA, actual hostname or migration credentials
 are correct: independently verify them against the approved target before migrating.
 The production direct URL last inspected specified `sslmode=require` and must be
