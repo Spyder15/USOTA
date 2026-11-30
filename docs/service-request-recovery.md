@@ -128,6 +128,159 @@ and arrange access to the private application environment and a recovery operato
 
 ## Staging migration preparation
 
+### Operator checklist for the next candidate
+
+This is a plan, not authorization or evidence that the present configuration is
+isolated. No operator or independent monitor has been designated. Record approvals,
+operator identities, timestamps and non-secret results in the approved restricted
+release record; never record URLs containing credentials, secret values, cookies,
+MFA factors, recovery codes or personal data. Stop on uncertainty or mismatch.
+The existing staging project is `spyder15s-projects/usota-secstage-dec61491a47a`.
+Its current deployment is an older working-tree snapshot, not the candidate commit.
+
+**Approvals before testing or deployment**
+
+- The owner designates a database/security verifier and an independent access
+  monitor, confirms their authority and coverage for the whole test and cleanup
+  window, and approves the exact staging project, Preview deployment, synthetic
+  test scope, test data cleanup and incident contacts. The monitor must have
+  independently verified authority and a practical way to revoke staging access.
+- The database owner approves read-only inspection of the effective staging
+  configuration, roles and network controls. A separate approval is needed for
+  any staging data mutation, test account role assignment, migration rehearsal or
+  cleanup. Confirm the identity and access method of the disposable database before
+  approving any migration; no production copy is permitted.
+- Use an authorized SSO session for the browser checks. No bypass is required by
+  this plan. A bypass is not justified merely by test convenience; any exceptional
+  bypass requires separate owner approval, an independent monitor, a revocation
+  plan and verified cleanup. It does not expire automatically.
+
+**Read-only operator checks before approval to deploy**
+
+1. Confirm the source and project without printing environment variable values:
+
+   ```sh
+   git status --short --branch --untracked-files=all
+   git rev-parse HEAD
+   git ls-remote origin refs/heads/main
+   npx --no-install vercel project inspect usota-secstage-dec61491a47a
+   npx --no-install vercel inspect https://usota-secstage-dec61491a47a-preview.vercel.app
+   curl -sS -o /dev/null -w 'Unauthenticated HTTP %{http_code}\n' \
+     https://usota-secstage-dec61491a47a-preview.vercel.app/
+   ```
+
+   Compare the full SHA to the approved commit and its successful CI run. A 302
+   alone is not proof of SSO: verify the project protection scope and redirect
+   destination privately in Vercel. Verify generated deployment URLs as well as
+   the intended alias; do not assume custom domains are protected by that scope.
+2. Privately inspect the **effective Preview configuration** for the intended
+   deployment, including branch overrides, shared variables, integrations and
+   inherited settings. Independently confirm the database endpoint and server
+   identity, database name and role are the approved synthetic staging resources,
+   with `verify-full` certificate and hostname validation. Compare them to the
+   production resource inventory without exporting production secrets. Verify
+   staging-only credentials and distinct `AUTH_SECRET` and `PII_ENCRYPTION_KEY`
+   using the authorized secret manager or a private comparison; record only the
+   result, not values or secret fingerprints. Masked variable names are not proof.
+   Confirm the actual Preview origin and that payment, simulation, ledger writes,
+   business-rule approval, KYC/document collection, external mail, webhooks, jobs,
+   storage and any other side-effect integrations are disabled or isolated. Check
+   actual configuration and installed integrations, not flag names alone.
+3. Verify staging identities cannot obtain production credentials or assume a
+   production role; inspect role membership, cross-database grants, secret-manager
+   permissions, provider project/branch permissions, network egress and inbound
+   restrictions, and connected integrations. A distinct database name alone is
+   insufficient. Where explicitly authorized, perform a controlled, read-only
+   denial check against the production boundary without querying application data;
+   never treat connection failure alone as proof of all paths. Record reviewer,
+   controls inspected and results. Stop if any production access path remains
+   unverified or reachable with staging authority.
+4. With an approved read-only staging service named `fff_staging_readonly` in
+   protected `PGSERVICEFILE`/`PGPASSFILE`, use a trusted CA and `sslmode=verify-full`.
+   The verifier must independently check the service definition and target first;
+   do not put credentials in the command, terminal history or output. Inspect
+   metadata only:
+
+   ```sh
+   PGOPTIONS='-c default_transaction_read_only=on' psql 'service=fff_staging_readonly' -X -v ON_ERROR_STOP=1 \
+     -c 'SELECT current_database(), current_user, inet_server_addr(), inet_server_port();'
+   PGOPTIONS='-c default_transaction_read_only=on' psql 'service=fff_staging_readonly' -X -v ON_ERROR_STOP=1 \
+     -c 'SELECT id, created_at, hash FROM drizzle.__drizzle_migrations ORDER BY id;'
+   PGOPTIONS='-c default_transaction_read_only=on' psql 'service=fff_staging_readonly' -X -v ON_ERROR_STOP=1 \
+     -c "SELECT table_name, column_name, is_nullable, column_default FROM information_schema.columns WHERE table_schema='public' AND ((table_name='user' AND column_name='twoFactorEnabled') OR (table_name='session' AND column_name='mfa_verified')) ORDER BY table_name;"
+   PGOPTIONS='-c default_transaction_read_only=on' psql 'service=fff_staging_readonly' -X -v ON_ERROR_STOP=1 \
+     -c "SELECT to_regclass('public.\"twoFactor\"') IS NOT NULL AS mfa_table, to_regclass('public.two_factor_user_id_unique') IS NOT NULL AS user_index; SELECT conname, contype FROM pg_constraint WHERE conname='twoFactor_userId_user_id_fk' AND conrelid=to_regclass('public.\"twoFactor\"');"
+   shasum -a 256 src/db/migrations/000*.sql
+   ```
+
+   Compare the journal hashes and timestamps with the checked-in migrations and
+   `src/db/migrations/meta/_journal.json`. Privately check the `twoFactor` table,
+   `user.twoFactorEnabled`, `session.mfa_verified`, defaults, FK and unique index.
+   Journal evidence from an earlier run is not proof of the current target.
+5. In Vercel, verify SSO is active and only approved users have access. The
+   independent monitor confirms alert/observation channels, how to revoke a
+   session or any exceptional bypass immediately, and how to escalate if the test
+   host fails. Record acceptance and demonstrate the revocation procedure using
+   an approved harmless test, not by exposing or disabling the live protection.
+
+**After separate deployment and test authorization**
+
+1. Build a clean isolated checkout or archive of the approved full SHA, verify its
+   contents and record its digest and CI result. Confirm the CLI or deployment
+   target is the separate staging project and **Preview**, never production; do not
+   link production to Git. Deploy only with the explicit staging authorization.
+   Record the deployment ID, source evidence, build logs and artifact digest. If CLI
+   metadata is self-supplied, it is not independent proof of source: reconcile it
+   with the clean checkout, build input and logs. Verify the protected URL resolves
+   to that deployment and stop if identity or access controls differ.
+2. Under approved SSO, use only newly generated, non-deliverable synthetic identities
+   and passwords. First establish each identity is absent; record the returned user ID
+   and matching synthetic identity in an access-controlled run manifest, without
+   credentials or codes. Assign a staff role only using a separately approved,
+   reviewed staging-only procedure scoped to the exact recorded ID. Never reuse or
+   alter the 17 earlier accounts. If registration may have committed but its response
+   was lost, stop; an operator must investigate the pending manifest entry.
+3. Test registration, sign-in/sign-out and session invalidation; verify a client
+   cannot access staff routes or another client's data. For the approved synthetic
+   staff account, test enrollment, TOTP challenge and one-time recovery-code reuse
+   rejection, and verify protected routes deny access before MFA and allow the
+   intended role afterward. Use synthetic data only. Do not capture factors, cookies
+   or codes in screenshots, traces, logs or the evidence record.
+4. On `/` and `/login`, use the authenticated browser's Network panel to inspect
+   two separate uncached HTML responses per route. Confirm both contain CSP
+   `script-src` nonces, the HTML script nonces match their respective response,
+   and the nonce changes across responses. Record pass/fail only, not nonce values.
+   Confirm the response is the application, not an SSO redirect. Repeat the
+   read-only journal/schema check above; do not apply `0009` to an already migrated
+   staging database. The repository Playwright configuration is loopback-only;
+   never alter or bypass it for staging. Review any separate staging test helper
+   and its exact cleanup scope before use.
+5. Clean up only the exact manifest IDs using an approved, reviewed staging-only
+   procedure: revoke their sessions, invalidate credentials and suspend or otherwise
+   dispose of those accounts as approved. Independently verify the result and that
+   pre-existing accounts were not modified. Revoke any separately authorized
+   temporary access and verify SSO remains effective. If cleanup or revocation is
+   uncertain, stop and escalate to the independent monitor; do not claim success.
+
+**Separately approved disposable migration rehearsal**
+
+Create a new, empty, synthetic-only disposable database and least-privilege
+migration role under an approved target identity; never use production, shared
+staging or a production backup. In a separate clean checkout of historical commit
+`8abf807`, verify its migration journal ends at `0008`, then apply its reviewed
+migrations to the disposable target only. The candidate's migration command applies
+all pending migrations and must not be used to establish the `0008` baseline.
+Verify the baseline journal and absence of the `0009` objects. Privately inject
+the disposable migration `DATABASE_URL` with `sslmode=verify-full` and trusted CA;
+independently confirm host, database and role before each migration command. From
+the approved candidate checkout, run `npm run db:migrate` against that same
+disposable target. Verify exactly one matching `0009` journal entry, the table,
+columns, defaults, FK and index, then exercise synthetic registration, login and
+MFA. The SQL is not idempotent: do not rerun it blindly or edit the journal.
+Record the target identity, before/after journal comparison and results without
+credentials. Dispose of only the explicitly identified database and credentials
+under the approved cleanup procedure.
+
 On 2026-11-30, the owner approved a separate staging project and the committed
 `3df57f8` security release. An isolated Vercel Preview project,
 `usota-secstage-dec61491a47a`, was deployed at
