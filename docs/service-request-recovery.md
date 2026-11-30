@@ -541,6 +541,61 @@ production and Preview auth/PII secret names, but pulled values did not allow va
 their format or whether they differ; do not infer deployed secret values from that
 result. Verify them through the approved secure configuration process.
 
+### Git connection (future authorized change)
+
+The local `.vercel` project link is not a Git integration. On 2026-12-01, Vercel
+project inspection reported `usota` as **Git Repository: Not connected**; the
+production deployment's source was `cli`. The evidence does not establish why the
+connection was never made or whether GitHub App access is currently granted.
+
+Connecting Git changes production project configuration and may enable automatic
+deployments. Do not connect it during preparation or assume connecting cannot deploy.
+First complete the release gates and obtain explicit authorization for the connection
+and its deployment behavior. An authorized Vercel/GitHub owner should then:
+
+1. Select the `spyder15s-projects` team and existing `usota` project in Vercel.
+   Before connecting or saving any setting, confirm `main` as the intended production
+   branch and verify with Vercel's current controls and the release owner whether
+   connecting can trigger a deployment and how production promotion is held. If
+   that cannot be established, wait until migration and release gates are satisfied.
+   Git pushes to the tracked production branch can trigger production deployments;
+   GitHub CI passing is not itself a Vercel deployment gate.
+2. In **Settings > Git > Connected Git Repository**, connect GitHub repository
+   `Spyder15/USOTA`, not a new project or a fork. If it is unavailable, check the
+   selected GitHub account, repository ownership and Vercel GitHub App repository
+   access. Grant only the approved access through GitHub's installed-app settings.
+   In **Settings > Environments > Production > Branch Tracking**, verify `main`
+   is the approved production branch.
+3. After the separately authorized migration and release, use the existing project's
+   **Deployments > Create Deployment** and select the reviewed full commit SHA if
+   a new deployment is needed; confirm the target environment and branch context.
+   Do not assume connecting Git deploys the current `main` or that a deployment
+   from a branch still points to the reviewed SHA.
+4. Inspect the resulting Ready deployment's Git repository, branch, full commit SHA
+   and production alias. Compare the SHA to the approved GitHub commit and successful
+   CI run; verify the live alias, nonce CSP and authorized smoke tests separately.
+   Metadata alone does not establish the running artifact's behavior.
+
+For an independently approved rehearsal, prefer a separate protected preview project
+with its own synthetic database and secrets. Verify isolation, SSO, the exact commit
+and cleanup arrangements before deploying; do not bypass staging protection. Vercel
+documents `git.deploymentEnabled: false` to disable Git-triggered deployments, but
+its behavior at initial connection must be verified before relying on it; it is not
+configured or tested here.
+
+Vercel also documents staged production deployments without automatic domain
+assignment and later manual promotion without a rebuild. This requires an authorized
+project setting or CLI deployment and may use production environment variables and
+the production database even before promotion. It is not an isolated preview or an
+authorization to deploy or test against production. A preview-to-production promotion
+instead rebuilds with production variables, so preview checks alone do not verify
+the resulting production artifact.
+
+See Vercel's [GitHub integration](https://vercel.com/docs/git/vercel-for-github)
+and [production branch and targeted deployment](https://vercel.com/docs/git) docs,
+as well as [Git deployment controls](https://vercel.com/docs/project-configuration/git-configuration)
+and [promotion](https://vercel.com/docs/deployments/promoting-a-deployment).
+
 Preflight, using only approved read access and protected credentials:
 
 1. Review `git status --short --branch --untracked-files=all`, the complete intended
