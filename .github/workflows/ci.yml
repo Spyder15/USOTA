@@ -23,6 +23,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run test:staging-smoke
+      - run: npm run test:staging-release
       - run: npm run lint
       - run: npm run typecheck
       - run: npx --no-install drizzle-kit check
