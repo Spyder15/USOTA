@@ -2,9 +2,9 @@ import { pathToFileURL } from "node:url";
 import { APPROVED_COMMIT } from "./staging-release-check.mjs";
 
 export const ENVIRONMENTS = [
-  { name: "usota-staging-isolation", marker: "USOTA-STAGING-ISOLATION" },
-  { name: "usota-staging-monitor", marker: "USOTA-STAGING-MONITOR" },
-  { name: "usota-staging-release", marker: "USOTA-STAGING-RELEASE" },
+  { name: "usota-staging-isolation", marker: "USOTA-STAGING-ISOLATION effective-preview database TLS secrets migration side-effects and production-access controls independently verified PASS" },
+  { name: "usota-staging-monitor", marker: "USOTA-STAGING-MONITOR independent monitoring and immediate revocation accepted PASS" },
+  { name: "usota-staging-release", marker: "USOTA-STAGING-RELEASE staging Preview synthetic smoke and scoped cleanup approved PASS" },
 ];
 
 export function validateCandidateCI(run) {

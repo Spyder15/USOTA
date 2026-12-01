@@ -1,4 +1,4 @@
-name: Staging approval verification
+name: Staging release
 
 on:
   workflow_dispatch:
@@ -33,11 +33,16 @@ jobs:
 
   release:
     needs: monitor
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, staging-sso]
+    timeout-minutes: 30
     environment: usota-staging-release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - run: node scripts/staging-approval-gate.mjs verify
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: node scripts/staging-release.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - run: echo "Approval evidence verified. This workflow does not deploy."
+          VERCEL_TOKEN: ${{ secrets.STAGING_VERCEL_TOKEN }}

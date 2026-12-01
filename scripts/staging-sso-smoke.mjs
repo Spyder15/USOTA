@@ -1,24 +1,38 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { pathToFileURL } from "node:url";
+import { stagingDeploymentOrigin } from "./staging-release-check.mjs";
 
 export const STAGING_ORIGIN = "https://usota-secstage-dec61491a47a-preview.vercel.app";
 
-export function isStagingUrl(value, pathname) {
+export function isStagingUrl(value, pathname, origin = STAGING_ORIGIN) {
   try {
     const url = new URL(value);
-    return url.origin === STAGING_ORIGIN && url.pathname === pathname;
+    return url.origin === origin && url.pathname === pathname;
   } catch {
     return false;
   }
 }
 
-export function blocksOtherVercelDeployments(value) {
+export function blocksOtherVercelDeployments(value, origin = STAGING_ORIGIN) {
   try {
     const url = new URL(value);
-    return url.hostname.endsWith(".vercel.app") && url.origin !== STAGING_ORIGIN;
+    return url.hostname.endsWith(".vercel.app") && url.origin !== origin;
   } catch {
     return true;
+  }
+}
+
+export function isAllowedBrowserRequest(value, origin = STAGING_ORIGIN) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+    return url.origin === origin || url.hostname === "vercel.com" ||
+      url.hostname.endsWith(".vercel.com") || url.hostname === "github.com" ||
+      url.hostname === "github.githubassets.com" || url.hostname === "accounts.google.com" ||
+      url.hostname.endsWith(".gstatic.com");
+  } catch {
+    return false;
   }
 }
 
@@ -37,10 +51,10 @@ export function validateCsp(policy, html) {
   return nonces[0][1];
 }
 
-async function navigate(page, path) {
+async function navigate(page, origin, path) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      return await page.goto(`${STAGING_ORIGIN}${path}`, {
+      return await page.goto(`${origin}${path}`, {
         waitUntil: "domcontentloaded",
         timeout: 20_000,
       });
@@ -50,33 +64,32 @@ async function navigate(page, path) {
   }
 }
 
-async function main() {
-  if (!stdin.isTTY || !stdout.isTTY) {
-    throw new Error("An interactive terminal and authorized SSO user are required.");
+export async function runSsoSmoke(origin, authorize) {
+  if (origin !== STAGING_ORIGIN && stagingDeploymentOrigin(new URL(origin).host) !== origin) {
+    throw new Error("Invalid staging origin.");
   }
   const { chromium } = await import("@playwright/test");
   const browser = await chromium.launch({ headless: false });
   const context = await browser.newContext();
   await context.route("**/*", (route) => (
-    blocksOtherVercelDeployments(route.request().url()) ? route.abort() : route.continue()
+    isAllowedBrowserRequest(route.request().url(), origin) ? route.continue() : route.abort()
   ));
   const page = await context.newPage();
-  const prompt = createInterface({ input: stdin, output: stdout });
   try {
-    await page.goto(STAGING_ORIGIN, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await prompt.question("Complete Vercel SSO in the browser, then press Enter here: ");
+    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await authorize(context);
 
     for (const path of ["/", "/login"]) {
-      const first = await navigate(page, path);
-      if (!first || first.status() !== 200 || !isStagingUrl(page.url(), path)) {
+      const first = await navigate(page, origin, path);
+      if (!first || first.status() !== 200 || !isStagingUrl(page.url(), path, origin)) {
         throw new Error("SSO access or staging application response was not verified.");
       }
       const firstNonce = validateCsp(
         first.headers()["content-security-policy"] ?? "",
         await first.text(),
       );
-      const second = await navigate(page, path);
-      if (!second || second.status() !== 200 || !isStagingUrl(page.url(), path)) {
+      const second = await navigate(page, origin, path);
+      if (!second || second.status() !== 200 || !isStagingUrl(page.url(), path, origin)) {
         throw new Error("Second staging response was not verified.");
       }
       const secondNonce = validateCsp(
@@ -87,17 +100,28 @@ async function main() {
       console.log(`${path}: CSP and nonce rotation passed.`);
     }
 
-    await navigate(page, "/client");
-    if (!isStagingUrl(page.url(), "/login")) {
+    await navigate(page, origin, "/client");
+    if (!isStagingUrl(page.url(), "/login", origin)) {
       throw new Error("Anonymous client route did not redirect to staging login.");
     }
     console.log("Anonymous protected route: redirect to login passed.");
     console.log("Deployment commit and database isolation were not verified.");
     console.log("Registration, sessions, MFA, migration state, and cleanup were not tested.");
   } finally {
-    prompt.close();
     await context.close();
     await browser.close();
+  }
+}
+
+async function main() {
+  if (!stdin.isTTY || !stdout.isTTY) {
+    throw new Error("An interactive terminal and authorized SSO user are required.");
+  }
+  const prompt = createInterface({ input: stdin, output: stdout });
+  try {
+    await runSsoSmoke(STAGING_ORIGIN, () => prompt.question("Complete Vercel SSO in the browser, then press Enter here: "));
+  } finally {
+    prompt.close();
   }
 }
 

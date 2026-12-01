@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   blocksOtherVercelDeployments,
+  isAllowedBrowserRequest,
   isStagingUrl,
   STAGING_ORIGIN,
   validateCsp,
@@ -16,6 +17,11 @@ test("accepts only the designated staging origin and route", () => {
   assert.equal(blocksOtherVercelDeployments("https://usota-spyder15s-projects.vercel.app/"), true);
   assert.equal(blocksOtherVercelDeployments(STAGING_ORIGIN), false);
   assert.equal(blocksOtherVercelDeployments("https://vercel.com/login"), false);
+  assert.equal(isAllowedBrowserRequest(STAGING_ORIGIN), true);
+  assert.equal(isAllowedBrowserRequest("https://vercel.com/login"), true);
+  assert.equal(isAllowedBrowserRequest("https://usota.vercel.app/"), false);
+  assert.equal(isAllowedBrowserRequest("https://other.example/"), false);
+  assert.equal(isAllowedBrowserRequest("http://127.0.0.1/"), false);
 });
 
 test("requires a single matching CSP script nonce", () => {

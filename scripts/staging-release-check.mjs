@@ -11,6 +11,19 @@ export function validateDeploymentId(id) {
   if (!/^dpl_[A-Za-z0-9]+$/.test(id)) throw new Error("Invalid deployment ID.");
 }
 
+export function stagingDeploymentOrigin(hostname) {
+  const url = new URL(`https://${hostname}`);
+  if (
+    url.protocol !== "https:" ||
+    !url.hostname.startsWith("usota-secstage-dec61491a47a-") ||
+    !url.hostname.endsWith("-spyder15s-projects.vercel.app") ||
+    url.username || url.password || url.port || url.pathname !== "/" || url.search || url.hash
+  ) {
+    throw new Error("Deployment URL is not the designated staging project.");
+  }
+  return url.origin;
+}
+
 export function inspectDeployment(deployment, id) {
   if (deployment.id !== id || deployment.projectId !== STAGING_PROJECT) {
     throw new Error("Deployment does not belong to the staging project.");
@@ -22,15 +35,7 @@ export function inspectDeployment(deployment, id) {
   if (deployment.readyState !== "READY") throw new Error("Deployment failed or has an unknown state.");
   const commit = deployment.meta?.githubCommitSha ?? deployment.meta?.gitCommitSha;
   if (commit !== APPROVED_COMMIT) throw new Error("Deployment metadata does not match the approved commit.");
-  const url = new URL(`https://${deployment.url}`);
-  if (
-    url.protocol !== "https:" ||
-    !url.hostname.startsWith("usota-secstage-dec61491a47a-") ||
-    !url.hostname.endsWith("-spyder15s-projects.vercel.app") ||
-    url.username || url.password || url.port || url.pathname !== "/" || url.search || url.hash
-  ) {
-    throw new Error("Deployment URL is not the designated staging project.");
-  }
+  stagingDeploymentOrigin(deployment.url);
   return "ready";
 }
 
