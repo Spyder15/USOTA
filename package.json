@@ -13,6 +13,7 @@
     "test:integration": "vitest run src/db/integration.test.ts",
     "test:staging-smoke": "node --test scripts/staging-sso-smoke.test.mjs",
     "test:staging-release": "node --test scripts/staging-release-check.test.mjs",
+    "test:staging-approvals": "node --test scripts/staging-approval-gate.test.mjs",
     "smoke:staging-sso": "node scripts/staging-sso-smoke.mjs",
     "check:staging-release": "node scripts/staging-release-check.mjs",
     "db:generate": "drizzle-kit generate",

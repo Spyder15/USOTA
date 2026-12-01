@@ -1,0 +1,43 @@
+name: Staging approval verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  preflight:
+    if: github.repository == 'Spyder15/USOTA' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: node scripts/staging-approval-gate.mjs preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  isolation:
+    needs: preflight
+    runs-on: ubuntu-latest
+    environment: usota-staging-isolation
+    steps:
+      - run: echo "Isolation review completed; the final gate verifies approval evidence."
+
+  monitor:
+    needs: isolation
+    runs-on: ubuntu-latest
+    environment: usota-staging-monitor
+    steps:
+      - run: echo "Monitor review completed; the final gate verifies approval evidence."
+
+  release:
+    needs: monitor
+    runs-on: ubuntu-latest
+    environment: usota-staging-release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: node scripts/staging-approval-gate.mjs verify
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: echo "Approval evidence verified. This workflow does not deploy."
