@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, notExists } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, notExists, or, sql } from "drizzle-orm";
 import { getDb, type AppDatabase } from "@/db";
 import {
   auditLogs,
@@ -19,6 +19,9 @@ import {
   users,
 } from "@/db/schema";
 import { canApproveBusinessRule } from "@/lib/authorization";
+import { isEligibleCrowdfundingContribution } from "@/lib/contribution-rules";
+import { cursorPageResult, PAGE_SIZE, pageOffset, parseCursor, type CursorDirection } from "@/lib/pagination";
+import { isDepositEvidenceWorkflowReady, isDepositVerificationAvailable } from "@/server/verification-providers";
 import {
   assertBalancedPostings,
   reconcileLedgerRows,
@@ -49,7 +52,8 @@ type DatabaseTransaction = Parameters<
 >[0];
 
 export function areFinancialLedgerWritesEnabled() {
-  return process.env.FINANCIAL_LEDGER_WRITES_ENABLED === "true";
+  return process.env.FINANCIAL_LEDGER_WRITES_ENABLED === "true" &&
+    isDepositVerificationAvailable() && isDepositEvidenceWorkflowReady();
 }
 
 function requireFinancialLedgerWrites() {
@@ -87,10 +91,18 @@ export async function postConfirmedDeposit(input: {
   phase: "FOUNDING" | "CROWDFUNDING";
   actorUserId: string;
   reason: string;
-}) {
+}, database?: AppDatabase) {
   requireFinancialLedgerWrites();
-  const db = getDb();
+  const db = database ?? getDb();
   return db.transaction(async (tx) => {
+    const [actor] = await tx.select({ role: users.role, accountStatus: users.accountStatus })
+      .from(users).where(eq(users.id, input.actorUserId)).for("share").limit(1);
+    if (!actor || actor.role !== "admin" || actor.accountStatus !== "ACTIVE") {
+      throw new Error("Active administrator required.");
+    }
+    if (input.phase !== "FOUNDING" && input.phase !== "CROWDFUNDING") {
+      throw new Error("Invalid contribution phase.");
+    }
     const depositRows = await tx
       .select()
       .from(depositRecords)
@@ -111,6 +123,24 @@ export async function postConfirmedDeposit(input: {
       throw new Error(
         "Only independently confirmed deposits with complete chain evidence can be posted.",
       );
+    }
+    const [existing] = await tx.select({ id: ledgerTransactions.id, phase: investmentAccounts.phase })
+      .from(ledgerTransactions)
+      .leftJoin(investmentAccounts, eq(investmentAccounts.sourceTransactionId, ledgerTransactions.id))
+      .where(and(
+        eq(ledgerTransactions.sourceType, "deposit_record"),
+        eq(ledgerTransactions.sourceId, deposit.id),
+      )).limit(1);
+    if (existing) {
+      if (existing.phase !== input.phase) throw new Error("Deposit already posted for a different phase.");
+      return { result: "DUPLICATE" as const, transactionId: null };
+    }
+    if (input.phase === "CROWDFUNDING" && !isEligibleCrowdfundingContribution({
+      amountBaseUnits: deposit.amountBaseUnits,
+      tokenDecimals: deposit.tokenDecimals,
+      assetCode: deposit.assetCode,
+    })) {
+      throw new Error("Crowdfunding contribution must be 500 to 5000 USDT.");
     }
 
     const idempotencyKey = `confirmed-deposit:${deposit.id}`;
@@ -319,9 +349,89 @@ export async function recordManualAdjustment(input: {
   });
 }
 
-export async function getMemberInvestmentAccounts(userId: string) {
-  const db = getDb();
-  const records = await db
+export async function reverseManualAdjustment(input: {
+  transactionId: string;
+  actorUserId: string;
+  reason: string;
+}, database?: AppDatabase) {
+  requireFinancialLedgerWrites();
+  if (input.reason.trim().length < 10 || input.reason.length > 500) {
+    throw new Error("A reason of 10 to 500 characters is required.");
+  }
+  const db = database ?? getDb();
+  return db.transaction(async (tx) => {
+    const [original] = await tx.select().from(ledgerTransactions)
+      .where(eq(ledgerTransactions.id, input.transactionId))
+      .for("update").limit(1);
+    if (!original || original.eventType !== "MANUAL_ADJUSTMENT") {
+      throw new Error("Only manual adjustments can be reversed.");
+    }
+    const [existing] = await tx.select({ id: ledgerTransactions.id }).from(ledgerTransactions)
+      .where(and(eq(ledgerTransactions.sourceType, "ledger_transaction"), eq(ledgerTransactions.sourceId, original.id)))
+      .limit(1);
+    if (existing) return { result: "DUPLICATE" as const, transactionId: existing.id };
+    const postings = await tx.select().from(ledgerPostings)
+      .where(eq(ledgerPostings.transactionId, original.id));
+    const reversed: LedgerPostingDraft[] = postings.map((posting) => ({
+      accountId: posting.accountId,
+      direction: posting.direction === "DEBIT" ? "CREDIT" : "DEBIT",
+      amountBaseUnits: posting.amountBaseUnits,
+      assetCode: posting.assetCode,
+      tokenDecimals: posting.tokenDecimals,
+      network: posting.network,
+      tokenContract: posting.tokenContract,
+    }));
+    assertBalancedPostings(reversed);
+    const transactionId = randomUUID();
+    await tx.insert(ledgerTransactions).values({
+      id: transactionId, eventType: "REVERSAL",
+      idempotencyKey: `reversal:${original.id}`,
+      sourceType: "ledger_transaction", sourceId: original.id,
+      reason: input.reason, createdBy: input.actorUserId, verifiedBy: input.actorUserId,
+      verifiedAt: new Date(),
+    });
+    await tx.insert(ledgerPostings).values(reversed.map((posting) => ({
+      ...posting, id: randomUUID(), transactionId,
+    })));
+    await tx.insert(auditLogs).values({
+      id: randomUUID(), actorUserId: input.actorUserId,
+      action: "MANUAL_LEDGER_ADJUSTMENT_REVERSED",
+      targetType: "ledger_transaction", targetId: transactionId,
+      metadata: { originalTransactionId: original.id, reason: input.reason },
+    });
+    return { result: "REVERSED" as const, transactionId };
+  });
+}
+
+export async function getMemberInvestmentAccounts(
+  userId: string,
+  database: AppDatabase = getDb(),
+  cursorValue?: unknown,
+  direction: CursorDirection = "next",
+) {
+  const cursor = parseCursor(cursorValue);
+  const memberFilters = [
+    eq(investmentAccounts.userId, userId),
+    eq(ledgerTransactions.status, "POSTED"),
+    eq(ledgerTransactions.eventType, "VERIFIED_DEPOSIT"),
+    eq(ledgerTransactions.sourceType, "deposit_record"),
+    eq(depositRecords.userId, userId),
+    eq(depositRecords.status, "CONFIRMED"),
+  ];
+  if (cursor) {
+    memberFilters.push(or(
+      direction === "next"
+        ? lt(investmentAccounts.createdAt, cursor.createdAt)
+        : gt(investmentAccounts.createdAt, cursor.createdAt),
+      and(
+        eq(investmentAccounts.createdAt, cursor.createdAt),
+        direction === "next"
+          ? lt(investmentAccounts.id, cursor.id)
+          : gt(investmentAccounts.id, cursor.id),
+      ),
+    )!);
+  }
+  const fetched = await database
     .select({
       id: investmentAccounts.id,
       phase: investmentAccounts.phase,
@@ -343,19 +453,16 @@ export async function getMemberInvestmentAccounts(userId: string) {
       depositRecords,
       eq(ledgerTransactions.sourceId, depositRecords.id),
     )
-    .where(
-      and(
-        eq(investmentAccounts.userId, userId),
-        eq(ledgerTransactions.status, "POSTED"),
-        eq(ledgerTransactions.eventType, "VERIFIED_DEPOSIT"),
-      ),
+    .where(and(...memberFilters))
+    .orderBy(
+      direction === "previous" ? asc(investmentAccounts.createdAt) : desc(investmentAccounts.createdAt),
+      direction === "previous" ? asc(investmentAccounts.id) : desc(investmentAccounts.id),
     )
-    .orderBy(desc(investmentAccounts.createdAt));
-  if (records.length === 0) {
-    return [];
-  }
-
-  const events = await db
+    .limit(PAGE_SIZE + 1);
+  const page = cursorPageResult(fetched, direction, Boolean(cursor));
+  const records = page.items;
+  const [events, capRows] = await Promise.all([
+    records.length ? database
     .select({
       investmentAccountId: investmentAccountEvents.investmentAccountId,
       action: investmentAccountEvents.action,
@@ -369,18 +476,105 @@ export async function getMemberInvestmentAccounts(userId: string) {
         records.map((record) => record.id),
       ),
     )
-    .orderBy(desc(investmentAccountEvents.createdAt));
-
-  return records.map((record) => ({
+    .orderBy(desc(investmentAccountEvents.createdAt)) : Promise.resolve([]),
+    database.select({
+      assetCode: investmentAccounts.assetCode,
+      tokenDecimals: investmentAccounts.tokenDecimals,
+      network: investmentAccounts.network,
+      tokenContract: investmentAccounts.tokenContract,
+      selfInvestmentBaseUnits: sql<string>`sum(${investmentAccounts.principalBaseUnits})::text`,
+    }).from(investmentAccounts)
+      .innerJoin(ledgerTransactions, eq(investmentAccounts.sourceTransactionId, ledgerTransactions.id))
+      .innerJoin(depositRecords, eq(ledgerTransactions.sourceId, depositRecords.id))
+      .where(and(
+        eq(investmentAccounts.userId, userId),
+        eq(investmentAccounts.phase, "CROWDFUNDING"),
+        eq(ledgerTransactions.status, "POSTED"),
+        eq(ledgerTransactions.eventType, "VERIFIED_DEPOSIT"),
+        eq(ledgerTransactions.sourceType, "deposit_record"),
+        eq(depositRecords.userId, userId),
+        eq(depositRecords.status, "CONFIRMED"),
+        sql`${investmentAccounts.principalBaseUnits} BETWEEN 500 * power(10::numeric, ${investmentAccounts.tokenDecimals}) AND 5000 * power(10::numeric, ${investmentAccounts.tokenDecimals})`,
+      ))
+      .groupBy(investmentAccounts.assetCode, investmentAccounts.tokenDecimals, investmentAccounts.network, investmentAccounts.tokenContract),
+  ]);
+  return {
+    ...page,
+    items: records.map((record) => ({
     ...record,
     events: events.filter(
       (event) => event.investmentAccountId === record.id,
     ),
+    })),
+    capBases: capRows.map((row) => ({
+      ...row,
+      capBaseUnits: (BigInt(row.selfInvestmentBaseUnits) * 3n).toString(),
+    })),
+  };
+}
+
+export async function getMemberLedgerPostings(userId: string, database?: AppDatabase, page = 1) {
+  const rows = await (database ?? getDb()).select({
+    id: ledgerPostings.id,
+    transactionId: ledgerTransactions.id,
+    eventType: ledgerTransactions.eventType,
+    sourceType: ledgerTransactions.sourceType,
+    sourceId: ledgerTransactions.sourceId,
+    status: ledgerTransactions.status,
+    transactionCreatedAt: ledgerTransactions.createdAt,
+    createdAt: ledgerPostings.createdAt,
+    direction: ledgerPostings.direction,
+    amountBaseUnits: ledgerPostings.amountBaseUnits,
+    assetCode: ledgerPostings.assetCode,
+    tokenDecimals: ledgerPostings.tokenDecimals,
+    network: ledgerPostings.network,
+    tokenContract: ledgerPostings.tokenContract,
+  }).from(ledgerPostings)
+    .innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerPostings.accountId))
+    .innerJoin(ledgerTransactions, eq(ledgerTransactions.id, ledgerPostings.transactionId))
+    .where(eq(ledgerAccounts.ownerUserId, userId))
+    .orderBy(desc(ledgerPostings.createdAt), desc(ledgerPostings.id))
+    .limit(PAGE_SIZE + 1).offset(pageOffset(page));
+  return rows.map(({ sourceType, sourceId, ...row }) => ({
+    ...row,
+    originalTransactionId: row.eventType === "REVERSAL" && sourceType === "ledger_transaction"
+      ? sourceId
+      : null,
   }));
 }
 
-export async function getAdminLedgerAccounts() {
-  return getDb()
+export async function getAdminContributionHistory(database?: AppDatabase, page = 1) {
+  return (database ?? getDb()).select({
+    id: investmentAccounts.id,
+    userName: users.name,
+    phase: investmentAccounts.phase,
+    principalBaseUnits: investmentAccounts.principalBaseUnits,
+    assetCode: investmentAccounts.assetCode,
+    tokenDecimals: investmentAccounts.tokenDecimals,
+    network: investmentAccounts.network,
+    tokenContract: investmentAccounts.tokenContract,
+    status: investmentAccounts.status,
+    transactionHash: depositRecords.transactionHash,
+    depositRecordId: depositRecords.id,
+    ledgerTransactionId: ledgerTransactions.id,
+    createdAt: investmentAccounts.createdAt,
+  }).from(investmentAccounts)
+    .innerJoin(users, eq(users.id, investmentAccounts.userId))
+    .innerJoin(ledgerTransactions, eq(ledgerTransactions.id, investmentAccounts.sourceTransactionId))
+    .innerJoin(depositRecords, eq(depositRecords.id, ledgerTransactions.sourceId))
+    .where(and(
+      eq(ledgerTransactions.status, "POSTED"),
+      eq(ledgerTransactions.eventType, "VERIFIED_DEPOSIT"),
+      eq(ledgerTransactions.sourceType, "deposit_record"),
+      eq(depositRecords.status, "CONFIRMED"),
+      eq(depositRecords.userId, users.id),
+    ))
+    .orderBy(desc(investmentAccounts.createdAt), desc(investmentAccounts.id))
+    .limit(PAGE_SIZE + 1).offset(pageOffset(page));
+}
+
+export async function getAdminLedgerAccounts(database?: AppDatabase) {
+  return (database ?? getDb())
     .select({
       id: ledgerAccounts.id,
       label: ledgerAccounts.label,
@@ -397,12 +591,18 @@ export async function getAdminLedgerAccounts() {
     .orderBy(ledgerAccounts.code);
 }
 
-export async function getAdminDoubleEntryLedger() {
-  const db = getDb();
-  const [transactions, postings, accounts] = await Promise.all([
-    db.select().from(ledgerTransactions).orderBy(desc(ledgerTransactions.createdAt)).limit(200),
-    db.select().from(ledgerPostings).orderBy(desc(ledgerPostings.createdAt)).limit(1000),
-    getAdminLedgerAccounts(),
+export async function getAdminDoubleEntryLedger(database?: AppDatabase, page = 1) {
+  const db = database ?? getDb();
+  const transactions = await db.select().from(ledgerTransactions)
+    .orderBy(desc(ledgerTransactions.createdAt), desc(ledgerTransactions.id))
+    .limit(PAGE_SIZE + 1).offset(pageOffset(page));
+  const [postings, accounts] = await Promise.all([
+    transactions.length
+      ? db.select().from(ledgerPostings)
+        .where(inArray(ledgerPostings.transactionId, transactions.map((transaction) => transaction.id)))
+        .orderBy(desc(ledgerPostings.createdAt), desc(ledgerPostings.id))
+      : Promise.resolve([]),
+    getAdminLedgerAccounts(db),
   ]);
   const postingsByTransaction = new Map<string, typeof postings>();
   for (const posting of postings) {
@@ -425,7 +625,7 @@ export async function getBinaryTreeSettings() {
   return rows[0] ?? null;
 }
 
-export async function getConfirmedDepositsPendingLedger() {
+export async function getConfirmedDepositsPendingLedger(page = 1) {
   const db = getDb();
   return db
     .select({
@@ -439,6 +639,7 @@ export async function getConfirmedDepositsPendingLedger() {
       tokenContract: depositRecords.tokenContract,
       transactionHash: depositRecords.transactionHash,
       updatedAt: depositRecords.updatedAt,
+      createdAt: depositRecords.createdAt,
     })
     .from(depositRecords)
     .innerJoin(users, eq(depositRecords.userId, users.id))
@@ -458,12 +659,11 @@ export async function getConfirmedDepositsPendingLedger() {
         ),
       ),
     )
-    .orderBy(desc(depositRecords.updatedAt))
-    .limit(100);
+    .orderBy(desc(depositRecords.createdAt), desc(depositRecords.id))
+    .limit(PAGE_SIZE + 1).offset(pageOffset(page));
 }
 
-export async function getLedgerReconciliation() {
-  const db = getDb();
+export async function getLedgerReconciliation(db: AppDatabase = getDb()) {
   const [
     transactions,
     postings,

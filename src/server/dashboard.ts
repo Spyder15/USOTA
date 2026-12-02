@@ -1,6 +1,6 @@
 import "server-only";
-import { and, count, desc, eq } from "drizzle-orm";
-import { getDb } from "@/db";
+import { and, asc, count, desc, eq, gt, lt, or, sql } from "drizzle-orm";
+import { getDb, type AppDatabase } from "@/db";
 import {
   businessRules,
   depositRecords,
@@ -11,16 +11,17 @@ import {
   withdrawalRecords,
 } from "@/db/schema";
 import { decryptPii, getPiiEncryptionKey } from "@/lib/pii";
+import { cursorPageResult, PAGE_SIZE, pageOffset, parseCursor, type CursorDirection } from "@/lib/pagination";
 
-export async function getDashboardData(userId: string) {
+export async function getDashboardData(userId: string, pages?: {
+  deposits: number; withdrawals: number; ledgerEntries: number;
+}) {
   const db = getDb();
   const [
     userRows,
     deposits,
     withdrawals,
     ledgerEntries,
-    directReferrals,
-    directReferralCountRows,
   ] = await Promise.all([
     db
       .select({
@@ -50,8 +51,8 @@ export async function getDashboardData(userId: string) {
       })
       .from(depositRecords)
       .where(eq(depositRecords.userId, userId))
-      .orderBy(desc(depositRecords.createdAt))
-      .limit(50),
+      .orderBy(desc(depositRecords.createdAt), desc(depositRecords.id))
+      .limit(pages ? PAGE_SIZE + 1 : 50).offset(pages ? pageOffset(pages.deposits) : 0),
     db
       .select({
         id: withdrawalRecords.id,
@@ -65,8 +66,8 @@ export async function getDashboardData(userId: string) {
       })
       .from(withdrawalRecords)
       .where(eq(withdrawalRecords.userId, userId))
-      .orderBy(desc(withdrawalRecords.createdAt))
-      .limit(50),
+      .orderBy(desc(withdrawalRecords.createdAt), desc(withdrawalRecords.id))
+      .limit(pages ? PAGE_SIZE + 1 : 50).offset(pages ? pageOffset(pages.withdrawals) : 0),
     db
       .select({
         id: financialLedgerEntries.id,
@@ -81,37 +82,8 @@ export async function getDashboardData(userId: string) {
       })
       .from(financialLedgerEntries)
       .where(eq(financialLedgerEntries.userId, userId))
-      .orderBy(desc(financialLedgerEntries.createdAt))
-      .limit(200),
-    db
-      .select({
-        id: users.id,
-        name: users.name,
-        createdAt: users.createdAt,
-        verifiedDepositCount: count(ledgerTransactions.id),
-      })
-      .from(users)
-      .leftJoin(investmentAccounts, eq(investmentAccounts.userId, users.id))
-      .leftJoin(
-        ledgerTransactions,
-        and(
-          eq(
-            ledgerTransactions.id,
-            investmentAccounts.sourceTransactionId,
-          ),
-          eq(ledgerTransactions.eventType, "VERIFIED_DEPOSIT"),
-          eq(ledgerTransactions.status, "POSTED"),
-          eq(ledgerTransactions.sourceType, "deposit_record"),
-        ),
-      )
-      .where(eq(users.referredById, userId))
-      .groupBy(users.id, users.name, users.createdAt)
-      .orderBy(desc(users.createdAt))
-      .limit(200),
-    db
-      .select({ value: count() })
-      .from(users)
-      .where(eq(users.referredById, userId)),
+      .orderBy(desc(financialLedgerEntries.createdAt), desc(financialLedgerEntries.id))
+      .limit(pages ? PAGE_SIZE + 1 : 200).offset(pages ? pageOffset(pages.ledgerEntries) : 0),
   ]);
 
   const user = userRows[0] ?? null;
@@ -127,8 +99,53 @@ export async function getDashboardData(userId: string) {
     deposits,
     withdrawals,
     ledgerEntries,
-    directReferrals,
-    directReferralCount: directReferralCountRows[0]?.value ?? 0,
+  };
+}
+
+export async function getMemberDirectReferrals(
+  userId: string,
+  cursorValue?: unknown,
+  direction: CursorDirection = "next",
+  database: AppDatabase = getDb(),
+) {
+  const cursor = parseCursor(cursorValue);
+  const filters = [eq(users.referredById, userId)];
+  if (cursor) filters.push(or(
+    direction === "next"
+      ? lt(users.createdAt, cursor.createdAt)
+      : gt(users.createdAt, cursor.createdAt),
+    and(
+      eq(users.createdAt, cursor.createdAt),
+      direction === "next" ? lt(users.id, cursor.id) : gt(users.id, cursor.id),
+    ),
+  )!);
+  const [fetched, countRows] = await Promise.all([
+    database.select({
+      id: users.id,
+      name: users.name,
+      createdAt: users.createdAt,
+      verifiedDepositCount: count(ledgerTransactions.id),
+    })
+      .from(users)
+      .leftJoin(investmentAccounts, eq(investmentAccounts.userId, users.id))
+      .leftJoin(ledgerTransactions, and(
+        eq(ledgerTransactions.id, investmentAccounts.sourceTransactionId),
+        eq(ledgerTransactions.eventType, "VERIFIED_DEPOSIT"),
+        eq(ledgerTransactions.status, "POSTED"),
+        eq(ledgerTransactions.sourceType, "deposit_record"),
+      ))
+      .where(and(...filters))
+      .groupBy(users.id, users.name, users.createdAt)
+      .orderBy(
+        direction === "previous" ? asc(users.createdAt) : desc(users.createdAt),
+        direction === "previous" ? asc(users.id) : desc(users.id),
+      )
+      .limit(PAGE_SIZE + 1),
+    database.select({ value: count() }).from(users).where(eq(users.referredById, userId)),
+  ]);
+  return {
+    ...cursorPageResult(fetched, direction, Boolean(cursor)),
+    totalCount: countRows[0]?.value ?? 0,
   };
 }
 
@@ -136,7 +153,34 @@ export type DashboardLedgerEntry = Awaited<
   ReturnType<typeof getDashboardData>
 >["ledgerEntries"][number];
 
-export function summarizeLedger(entries: DashboardLedgerEntry[]) {
+type SummaryEntry = Pick<DashboardLedgerEntry,
+  "entryType" | "status" | "amountBaseUnits" | "assetCode" | "tokenDecimals" | "network" | "tokenContract"
+>;
+
+export async function getLedgerSummaries(userId: string, db = getDb()) {
+  const entries = await db.select({
+    entryType: financialLedgerEntries.entryType,
+    status: financialLedgerEntries.status,
+    amountBaseUnits: sql<string>`sum(${financialLedgerEntries.amountBaseUnits})::text`,
+    assetCode: financialLedgerEntries.assetCode,
+    tokenDecimals: financialLedgerEntries.tokenDecimals,
+    network: financialLedgerEntries.network,
+    tokenContract: financialLedgerEntries.tokenContract,
+  })
+    .from(financialLedgerEntries)
+    .where(eq(financialLedgerEntries.userId, userId))
+    .groupBy(
+      financialLedgerEntries.entryType,
+      financialLedgerEntries.status,
+      financialLedgerEntries.assetCode,
+      financialLedgerEntries.tokenDecimals,
+      financialLedgerEntries.network,
+      financialLedgerEntries.tokenContract,
+    );
+  return summarizeLedger(entries);
+}
+
+export function summarizeLedger(entries: SummaryEntry[]) {
   const totals = new Map<
     string,
     {
@@ -154,7 +198,7 @@ export function summarizeLedger(entries: DashboardLedgerEntry[]) {
   >();
 
   for (const entry of entries) {
-    const key = `${entry.assetCode}:${entry.tokenDecimals}:${entry.network ?? "pending"}:${entry.tokenContract ?? "pending"}`;
+    const key = JSON.stringify([entry.assetCode, entry.tokenDecimals, entry.network, entry.tokenContract]);
     const total = totals.get(key) ?? {
       assetCode: entry.assetCode,
       tokenDecimals: entry.tokenDecimals,

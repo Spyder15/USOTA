@@ -71,6 +71,62 @@
       "when": 1795980711451,
       "tag": "0009_high_mandrill",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796121769984,
+      "tag": "0010_mighty_dakota_north",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796122899136,
+      "tag": "0011_organic_hercules",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796123286632,
+      "tag": "0012_quick_talos",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796125707114,
+      "tag": "0013_reversal_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796126298758,
+      "tag": "0014_whole_ego",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796127321672,
+      "tag": "0015_superb_killer_shrike",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796136031206,
+      "tag": "0016_gigantic_boomer",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796137004980,
+      "tag": "0017_thin_radioactive_man",
+      "breakpoints": true
     }
   ]
 }

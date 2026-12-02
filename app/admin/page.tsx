@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { getAdminOverview } from "@/server/admin";
+import { requireFinancialAdmin } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
+  await requireFinancialAdmin();
   const overview = await getAdminOverview();
   const stats = [
     { label: "Accounts", value: overview.users },
@@ -49,6 +51,11 @@ export default async function AdminPage() {
           <span className="section-kicker">Audit</span>
           <strong>Financial ledger & audit history</strong>
           <span>Read persisted ledger entries and traceable admin actions.</span>
+        </Link>
+        <Link className="admin-tool" href="/admin/monthly-roi">
+          <span className="section-kicker">Monthly closing</span>
+          <strong>Monthly ROI input</strong>
+          <span>Record and review performance inputs without posting returns.</span>
         </Link>
         <Link className="admin-tool" href="/admin/rules">
           <span className="section-kicker">Configuration</span>

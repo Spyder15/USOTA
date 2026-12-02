@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { getDashboardData, summarizeLedger } from "@/server/dashboard";
-import { requireUser } from "@/lib/access";
+import { getDashboardData, getLedgerSummaries } from "@/server/dashboard";
+import { requireFinancialUser } from "@/lib/access";
 import { formatBaseUnits } from "@/lib/money";
 
 export const dynamic = "force-dynamic";
@@ -21,9 +21,11 @@ function amountLabel(amount: string, assetCode: string, decimals: number | null)
 }
 
 export default async function DashboardPage() {
-  const session = await requireUser();
-  const data = await getDashboardData(session.user.id);
-  const summaries = summarizeLedger(data.ledgerEntries);
+  const session = await requireFinancialUser();
+  const [data, summaries] = await Promise.all([
+    getDashboardData(session.user.id),
+    getLedgerSummaries(session.user.id),
+  ]);
 
   return (
     <main className="portal-main">
@@ -31,7 +33,7 @@ export default async function DashboardPage() {
         <div>
           <span className="section-kicker">Member area</span>
           <h1>Account overview</h1>
-          <p>Financial figures come only from recorded, verified ledger entries.</p>
+          <p>Totals below reflect recorded legacy ledger entries. Verified contribution accounts are listed separately.</p>
         </div>
         <Link className="button button-outline" href="/dashboard/kyc">
           KYC status: {kycLabels[data.user?.kycStatus ?? "NOT_SUBMITTED"]}
@@ -55,21 +57,21 @@ export default async function DashboardPage() {
         <div className="portal-section-heading">
           <div>
             <span className="section-kicker">Investment summary</span>
-            <h2 id="investment-title">Recorded activity</h2>
+            <h2 id="investment-title">Legacy ledger totals</h2>
           </div>
           <span className="muted-note">
-            No return or withdrawal rules are inferred.
+            No return or withdrawal rules are inferred. <Link href="/dashboard/investments">View verified contributions</Link>.
           </span>
         </div>
         {summaries.length === 0 ? (
           <div className="empty-state">
-            <strong>No verified financial activity</strong>
-            <span>Principal, returns, referral earnings, rewards, and payouts will appear when validated ledger records exist.</span>
+            <strong>No legacy ledger activity</strong>
+            <span>Verified contribution accounts are listed separately.</span>
           </div>
         ) : (
           <div className="summary-grid">
             {summaries.map((summary) => (
-              <article className="summary-card" key={`${summary.assetCode}:${summary.tokenDecimals}:${summary.network ?? "pending"}:${summary.tokenContract ?? "pending"}`}>
+              <article className="summary-card" key={JSON.stringify([summary.assetCode, summary.tokenDecimals, summary.network, summary.tokenContract])}>
                 <span className="summary-asset">
                   {summary.assetCode} · {summary.tokenDecimals} decimals · {summary.network ?? "network pending"}
                 </span>
@@ -94,7 +96,7 @@ export default async function DashboardPage() {
                   <strong>{formatBaseUnits(summary.approvedRewardsBaseUnits, summary.tokenDecimals)}</strong>
                 </div>
                 <div className="summary-line">
-                  <span>Total paid</span>
+                  <span>Verified withdrawal entries</span>
                   <strong>{formatBaseUnits(summary.totalPaidBaseUnits, summary.tokenDecimals)}</strong>
                 </div>
               </article>

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { APIError } from "better-auth/api";
 import { getAuth } from "@/lib/auth";
 import { isAdminRole, isOperationsRole } from "@/lib/authorization";
+import { isFinancialPortalEnabled } from "@/lib/financial-portal";
 
 export async function getCurrentSession() {
   try {
@@ -27,6 +28,11 @@ export async function requireUser() {
   return session;
 }
 
+export async function requireFinancialUser() {
+  if (!isFinancialPortalEnabled()) redirect("/client");
+  return requireUser();
+}
+
 export async function requireAdmin() {
   const session = await requireUser();
   if (!isAdminRole(session.user.role)) {
@@ -35,6 +41,11 @@ export async function requireAdmin() {
   if (!session.user.twoFactorEnabled) redirect("/mfa/setup");
   if (!session.session.mfaVerified) redirect("/mfa/verify");
   return session;
+}
+
+export async function requireFinancialAdmin() {
+  if (!isFinancialPortalEnabled()) redirect("/operations");
+  return requireAdmin();
 }
 
 export async function requireOperationsUser() {

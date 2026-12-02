@@ -12,6 +12,7 @@ import { schema as mysqlAuthSchema, users as mysqlUsers } from "@/db/mysql-auth/
 import { getExperimentalMysqlAuthDb, isExperimentalMysqlIdentityEnabled } from "@/db/mysql-auth";
 import { z } from "zod";
 import { encryptPii, getPiiEncryptionKey } from "@/lib/pii";
+import { isFinancialPortalEnabled } from "@/lib/financial-portal";
 
 type AuthOptions = {
   database: DB;
@@ -54,6 +55,30 @@ export function createAuth({ database, secret, baseURL, experimentalMysql = fals
     hooks: {
       before: createAuthMiddleware(async (context) => {
         if (context.path === "/sign-out") return;
+        const referral = context.path === "/sign-up/email" && isFinancialPortalEnabled()
+          ? context.request?.headers.get("x-usota-referral-code")
+          : null;
+        if (referral) {
+          if (!/^[A-Z0-9]{20}$/.test(referral)) {
+            throw new APIError("BAD_REQUEST", { message: "Invalid referral code." });
+          }
+          const sponsors = experimentalMysql
+            ? await (database as MySql2Database<typeof mysqlAuthSchema>)
+                .select({ id: mysqlUsers.id })
+                .from(mysqlUsers)
+                .where(eq(mysqlUsers.referralCode, referral))
+                .limit(1)
+            : await (database as ReturnType<typeof getDb>)
+                .select({ id: users.id })
+                .from(users)
+                .where(eq(users.referralCode, referral))
+                .limit(1);
+          if (!sponsors[0]) {
+            throw new APIError("BAD_REQUEST", { message: "Invalid referral code." });
+          }
+          (context.context as typeof context.context & { usotaSponsorId?: string })
+            .usotaSponsorId = sponsors[0].id;
+        }
         const session = await getSessionFromCtx(context, { disableRefresh: true });
         if (session?.user.accountStatus === "SUSPENDED") {
           throw new APIError("FORBIDDEN", {
@@ -121,18 +146,21 @@ export function createAuth({ database, secret, baseURL, experimentalMysql = fals
       },
       user: {
         create: {
-          before: async (user) => {
+          before: async (user, context) => {
             const phone = validatePhone("phone" in user ? user.phone : undefined);
             if (!phone.success) {
               throw new APIError("BAD_REQUEST", {
                 message: "A valid international phone number is required.",
               });
             }
+            const referredById = (context?.context as
+              | { usotaSponsorId?: string }
+              | undefined)?.usotaSponsorId ?? null;
             return {
               data: {
                 ...user,
                 referralCode: randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase(),
-                referredById: null,
+                referredById,
                 phone: encryptPii(phone.data, getPiiEncryptionKey()),
               },
             };

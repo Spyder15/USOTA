@@ -3,6 +3,8 @@ import {
   runSimulatedVerificationAction,
 } from "@app/admin/deposit-actions";
 import { formatBaseUnits } from "@/lib/money";
+import { requireFinancialAdmin } from "@/lib/access";
+import { CursorPagination } from "@app/ui/cursor-pagination";
 import {
   getAdminDepositRequests,
   isSimulatedDepositWorkflowAvailable,
@@ -11,7 +13,10 @@ import {
 export const dynamic = "force-dynamic";
 
 type AdminDepositsPageProps = {
-  searchParams: Promise<{ notice?: string; error?: string }>;
+  searchParams: Promise<{
+    notice?: string; error?: string;
+    cursor?: string; direction?: string;
+  }>;
 };
 
 const notices: Record<string, string> = {
@@ -43,11 +48,14 @@ const statusLabels: Record<string, string> = {
 export default async function AdminDepositsPage({
   searchParams,
 }: AdminDepositsPageProps) {
-  const [params, requests, simulationAvailable] = await Promise.all([
+  await requireFinancialAdmin();
+  const [params, simulationAvailable] = await Promise.all([
     searchParams,
-    getAdminDepositRequests(),
     Promise.resolve(isSimulatedDepositWorkflowAvailable()),
   ]);
+  const direction = params.direction === "previous" ? "previous" : "next";
+  const requestsPage = await getAdminDepositRequests(params.cursor, direction);
+  const requests = requestsPage.items;
   return (
     <main className="portal-main">
       <div className="portal-page-heading">
@@ -114,6 +122,8 @@ export default async function AdminDepositsPage({
                 request.status === "PENDING_VERIFICATION") && (
                 <form action={runSimulatedVerificationAction} className="inline-action">
                   <input name="requestId" type="hidden" value={request.id} />
+                  {params.cursor && <input name="cursor" type="hidden" value={params.cursor} />}
+                  <input name="direction" type="hidden" value={direction} />
                   <button
                     className="button button-outline"
                     disabled={!simulationAvailable}
@@ -126,6 +136,8 @@ export default async function AdminDepositsPage({
               {request.status === "UNDER_REVIEW" && (
                 <form action={reviewExceptionalDepositAction} className="portal-form">
                   <input name="requestId" type="hidden" value={request.id} />
+                  {params.cursor && <input name="cursor" type="hidden" value={params.cursor} />}
+                  <input name="direction" type="hidden" value={direction} />
                   <label>
                     Review decision
                     <select name="status" required>
@@ -191,6 +203,14 @@ export default async function AdminDepositsPage({
             </article>
           ))
         )}
+        <CursorPagination
+          path="/admin/deposits"
+          cursor={params.cursor}
+          direction={direction}
+          previousCursor={requestsPage.previousCursor}
+          nextCursor={requestsPage.nextCursor}
+          title="Deposit request review"
+        />
       </section>
     </main>
   );

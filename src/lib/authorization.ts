@@ -33,10 +33,8 @@ export function canReviewKyc(
   current: string,
   next: string,
 ): boolean {
-  return (
-    (current === "REQUESTED" || current === "UNDER_REVIEW") &&
-    (next === "UNDER_REVIEW" || next === "REJECTED")
-  );
+  return (current === "REQUESTED" && next === "UNDER_REVIEW") ||
+    ((current === "REQUESTED" || current === "UNDER_REVIEW") && next === "REJECTED");
 }
 
 export function canReviewDeposit(

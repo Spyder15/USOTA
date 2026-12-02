@@ -6,6 +6,7 @@ import {
   getBinaryTreeSettings,
   getBusinessRuleApprovalData,
 } from "@/server/ledger";
+import { requireFinancialAdmin } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,7 @@ const errorLabels: Record<string, string> = {
 export default async function AdminRulesPage({
   searchParams,
 }: AdminRulesPageProps) {
+  await requireFinancialAdmin();
   const [params, data, binarySettings] = await Promise.all([
     searchParams,
     getBusinessRuleApprovalData(),

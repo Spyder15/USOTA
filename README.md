@@ -144,6 +144,19 @@ Apply checked-in migrations with `npm run db:migrate`. There is intentionally no
 | `npm run db:generate` | Generate a Drizzle migration |
 | `npm run db:migrate` | Apply checked-in migrations |
 
+The four tests in `src/db/founding-concurrency.test.ts` are skipped by the default
+suite because they require a **fresh disposable PostgreSQL** database, not PGlite:
+they exercise the 100-member allocation limit, duplicate reversal protection, and
+duplicate re-top-up requests, and duplicate monthly ROI input/finalization under
+concurrent transactions. Run migrations against
+a dedicated loopback database named `usota_founding_test`, then set
+`USOTA_ISOLATED_FOUNDING_TEST_URL` to that database for the Vitest run. Never use a
+shared, staging, or production database; the tests insert synthetic data and do not
+clean it up.
+The financial-portal admin browser test also requires the same isolated URL in
+both `DATABASE_URL` and `USOTA_ISOLATED_FOUNDING_TEST_URL`; otherwise it skips
+because it promotes a synthetic test account to admin inside that database.
+
 Browser tests need Playwright Chromium installed and a local migrated PostgreSQL database. They create synthetic test accounts and requests; do not run against production.
 MySQL compatibility scripts that also connect to PostgreSQL require local credentials
 provided privately through `PGPASSWORD` or a protected PostgreSQL password file.

@@ -7,20 +7,21 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import {
   auditLogs,
-  depositRecords,
   kycSubmissions,
   sessions,
   users,
   withdrawalRecords,
 } from "@/db/schema";
-import { requireAdmin, requireUser } from "@/lib/access";
+import { requireFinancialAdmin, requireFinancialUser } from "@/lib/access";
 import { enforceActionRateLimit } from "@/lib/enforce-action-rate-limit";
+import { kycRejectionReasons } from "@/lib/kyc-identity";
 import {
   canManageAccount,
-  canReviewDeposit,
   canReviewKyc,
   canReviewWithdrawal,
 } from "@/lib/authorization";
+import { reviewDeposit } from "@/server/deposit-records";
+import { pageQuery } from "@/lib/pagination";
 
 const userStatusInput = z.object({
   userId: z.string().uuid(),
@@ -30,12 +31,14 @@ const userStatusInput = z.object({
 const kycReviewInput = z.object({
   submissionId: z.string().uuid(),
   status: z.enum(["UNDER_REVIEW", "REJECTED"]),
-});
+  reason: z.enum(["INCOMPLETE", "UNREVIEWABLE", "OTHER"]).optional(),
+}).refine((value) => value.status !== "REJECTED" || Boolean(value.reason));
 
 const depositReviewInput = z.object({
   recordId: z.string().uuid(),
   status: z.enum(["UNDER_REVIEW", "FAILED"]),
-});
+  reason: z.enum(["INCOMPLETE", "CONFLICT", "OTHER"]).optional(),
+}).refine((value) => value.status !== "FAILED" || Boolean(value.reason));
 
 const withdrawalReviewInput = z.object({
   recordId: z.string().uuid(),
@@ -48,7 +51,7 @@ function value(formData: FormData, key: string): string {
 }
 
 export async function setUserAccountStatus(formData: FormData) {
-  const actor = await requireAdmin();
+  const actor = await requireFinancialAdmin();
   await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = userStatusInput.safeParse({
     userId: value(formData, "userId"),
@@ -87,11 +90,15 @@ export async function setUserAccountStatus(formData: FormData) {
     return true;
   });
 
-  redirect(changed ? "/admin/users?updated=1" : "/admin/users?error=not-found");
+  const query = new URLSearchParams(changed ? { updated: "1" } : { error: "not-found" });
+  const search = value(formData, "q").trim().slice(0, 100);
+  if (search) query.set("q", search);
+  const page = pageQuery("page", formData.get("page"));
+  redirect(`/admin/users?${query.toString()}${page}`);
 }
 
 export async function submitKycRequest() {
-  const session = await requireUser();
+  const session = await requireFinancialUser();
   await enforceActionRateLimit(session.user.id, "client");
   if (session.user.kycStatus === "APPROVED") {
     redirect("/dashboard/kyc?error=already-approved");
@@ -99,6 +106,9 @@ export async function submitKycRequest() {
 
   const db = getDb();
   const inserted = await db.transaction(async (tx) => {
+    const [currentUser] = await tx.select({ status: users.kycStatus, accountStatus: users.accountStatus })
+      .from(users).where(eq(users.id, session.user.id)).for("update").limit(1);
+    if (!currentUser || currentUser.status === "APPROVED" || currentUser.accountStatus !== "ACTIVE") return false;
     const submission = await tx
       .insert(kycSubmissions)
       .values({
@@ -131,11 +141,12 @@ export async function submitKycRequest() {
 }
 
 export async function reviewKycSubmission(formData: FormData) {
-  const actor = await requireAdmin();
+  const actor = await requireFinancialAdmin();
   await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = kycReviewInput.safeParse({
     submissionId: value(formData, "submissionId"),
     status: value(formData, "status"),
+    reason: value(formData, "reason") || undefined,
   });
   if (!parsed.success) {
     redirect("/admin/kyc?error=invalid");
@@ -143,6 +154,10 @@ export async function reviewKycSubmission(formData: FormData) {
 
   const db = getDb();
   const changed = await db.transaction(async (tx) => {
+    const [owner] = await tx.select({ userId: kycSubmissions.userId }).from(kycSubmissions)
+      .where(eq(kycSubmissions.id, parsed.data.submissionId)).limit(1);
+    if (!owner) return false;
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, owner.userId)).for("update").limit(1);
     const currentRows = await tx
       .select({ status: kycSubmissions.status, userId: kycSubmissions.userId })
       .from(kycSubmissions)
@@ -160,6 +175,8 @@ export async function reviewKycSubmission(formData: FormData) {
         status: parsed.data.status,
         reviewedAt: new Date(),
         reviewedBy: actor.user.id,
+        reviewNote: parsed.data.status === "REJECTED" && parsed.data.reason
+          ? kycRejectionReasons[parsed.data.reason] : null,
       })
       .where(
         and(
@@ -183,66 +200,36 @@ export async function reviewKycSubmission(formData: FormData) {
       action: "KYC_SUBMISSION_REVIEWED",
       targetType: "kyc_submission",
       targetId: parsed.data.submissionId,
-      metadata: { status: parsed.data.status },
+      metadata: { status: parsed.data.status, ...(parsed.data.status === "REJECTED" ? { reason: parsed.data.reason } : {}) },
     });
     return true;
   });
 
-  redirect(changed ? "/admin/kyc?updated=1" : "/admin/kyc?error=not-reviewable");
+  const target = changed ? "/admin/kyc?updated=1" : "/admin/kyc?error=not-reviewable";
+  redirect(`${target}${pageQuery("page", formData.get("page"))}`);
 }
 
 export async function reviewDepositRecord(formData: FormData) {
-  const actor = await requireAdmin();
+  const actor = await requireFinancialAdmin();
   await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = depositReviewInput.safeParse({
     recordId: value(formData, "recordId"),
     status: value(formData, "status"),
+    reason: value(formData, "reason") || undefined,
   });
   if (!parsed.success) {
     redirect("/admin/records?error=invalid");
   }
 
-  const changed = await getDb().transaction(async (tx) => {
-    const currentRows = await tx
-      .select({ status: depositRecords.status })
-      .from(depositRecords)
-      .where(eq(depositRecords.id, parsed.data.recordId))
-      .for("update")
-      .limit(1);
-    const current = currentRows[0];
-    if (!current || !canReviewDeposit(current.status, parsed.data.status)) {
-      return false;
-    }
-    const updated = await tx
-      .update(depositRecords)
-      .set({ status: parsed.data.status, updatedAt: new Date() })
-      .where(
-        and(
-          eq(depositRecords.id, parsed.data.recordId),
-          eq(depositRecords.status, current.status),
-        ),
-      )
-      .returning({ id: depositRecords.id });
-    if (!updated[0]) {
-      return false;
-    }
-
-    await tx.insert(auditLogs).values({
-      id: randomUUID(),
-      actorUserId: actor.user.id,
-      action: "DEPOSIT_RECORD_REVIEWED",
-      targetType: "deposit_record",
-      targetId: parsed.data.recordId,
-      metadata: { status: parsed.data.status },
-    });
-    return true;
-  });
-
-  redirect(changed ? "/admin/records?updated=1" : "/admin/records?error=not-reviewable");
+  const result = await reviewDeposit({ ...parsed.data, actorUserId: actor.user.id });
+  const target = result === "UPDATED" ? "/admin/records?updated=deposit" :
+    result === "DUPLICATE" ? "/admin/records?updated=deposit-duplicate" :
+    result === "CONFLICT" ? "/admin/records?error=deposit-conflict" : "/admin/records?error=not-reviewable";
+  redirect(`${target}${pageQuery("depositsPage", formData.get("depositsPage"))}`);
 }
 
 export async function reviewWithdrawalRecord(formData: FormData) {
-  const actor = await requireAdmin();
+  const actor = await requireFinancialAdmin();
   await enforceActionRateLimit(actor.user.id, "operations");
   const parsed = withdrawalReviewInput.safeParse({
     recordId: value(formData, "recordId"),
@@ -288,5 +275,6 @@ export async function reviewWithdrawalRecord(formData: FormData) {
     return true;
   });
 
-  redirect(changed ? "/admin/records?updated=1" : "/admin/records?error=not-reviewable");
+  const target = changed ? "/admin/records?updated=1" : "/admin/records?error=not-reviewable";
+  redirect(`${target}${pageQuery("withdrawalsPage", formData.get("withdrawalsPage"))}`);
 }

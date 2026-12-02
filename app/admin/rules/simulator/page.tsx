@@ -2,6 +2,7 @@ import {
   buildSyntheticRuleScenarios,
   type HypotheticalIncomeEstimate,
 } from "@/lib/referral-rule-simulation";
+import { requireFinancialAdmin } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,8 @@ function formatHypotheticalIncome(estimate: HypotheticalIncomeEstimate) {
   return `${formatSyntheticUnits(estimate.exactBaseUnits)} synthetic units`;
 }
 
-export default function RuleSimulatorPage() {
+export default async function RuleSimulatorPage() {
+  await requireFinancialAdmin();
   if (process.env.NODE_ENV === "production") {
     return (
       <main className="portal-main">

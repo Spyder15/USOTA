@@ -1,8 +1,14 @@
-import { redirect } from "next/navigation";
+import { requireFinancialUser } from "@/lib/access";
+import { FinancialPortalHeader } from "@app/ui/financial-portal-header";
 
-export default function LegacyDashboardLayout({
+export default async function DashboardLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  void children;
-  redirect("/client");
+  const session = await requireFinancialUser();
+  return (
+    <>
+      <FinancialPortalHeader area="member" name={session.user.name} role={session.user.role} />
+      {children}
+    </>
+  );
 }

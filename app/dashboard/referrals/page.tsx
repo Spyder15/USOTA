@@ -1,12 +1,20 @@
-import { getDashboardData } from "@/server/dashboard";
-import { requireUser } from "@/lib/access";
+import { getDashboardData, getMemberDirectReferrals } from "@/server/dashboard";
+import { requireFinancialUser } from "@/lib/access";
+import { CursorPagination } from "@app/ui/cursor-pagination";
 
 export const dynamic = "force-dynamic";
 
-export default async function ReferralsPage() {
-  const session = await requireUser();
-  const { user, directReferrals, directReferralCount } =
-    await getDashboardData(session.user.id);
+export default async function ReferralsPage({ searchParams }: {
+  searchParams: Promise<{ cursor?: string; direction?: string }>;
+}) {
+  const session = await requireFinancialUser();
+  const params = await searchParams;
+  const direction = params.direction === "previous" ? "previous" : "next";
+  const [{ user }, referralPage] = await Promise.all([
+    getDashboardData(session.user.id),
+    getMemberDirectReferrals(session.user.id, params.cursor, direction),
+  ]);
+  const directReferrals = referralPage.items;
   const referralUrl = new URL("/register", process.env.BETTER_AUTH_URL);
   referralUrl.searchParams.set("ref", user?.referralCode ?? "");
 
@@ -43,7 +51,7 @@ export default async function ReferralsPage() {
             <span className="section-kicker">Team structure</span>
             <h2 id="referral-team-title">Directly referred accounts</h2>
           </div>
-          <span className="state-pill">{directReferralCount} accounts</span>
+          <span className="state-pill">{referralPage.totalCount} accounts</span>
         </div>
         {directReferrals.length === 0 ? (
           <div className="empty-state">
@@ -77,13 +85,16 @@ export default async function ReferralsPage() {
                 </tbody>
               </table>
             </div>
-            {directReferralCount > directReferrals.length && (
-              <p className="muted-note">
-                Showing the 200 most recently joined direct referrals.
-              </p>
-            )}
           </>
         )}
+        <CursorPagination
+          path="/dashboard/referrals"
+          cursor={params.cursor}
+          direction={direction}
+          previousCursor={referralPage.previousCursor}
+          nextCursor={referralPage.nextCursor}
+          title="Direct referrals"
+        />
       </section>
 
       <div className="pending-rule-note">

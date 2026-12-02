@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { BrandMark } from "./brand-mark";
 import { SignOutButton } from "./sign-out-button";
+import { isFinancialPortalEnabled } from "@/lib/financial-portal";
 
 type PortalHeaderProps = {
   name: string;
@@ -24,6 +25,7 @@ export function PortalHeader({ name, area, role }: PortalHeaderProps) {
             <Link href="/operations/clients">Clients</Link>
             <Link href="/operations/modules/travel">Travel service</Link>
             {role === "admin" && <Link href="/operations/staff">Staff access</Link>}
+            {role === "admin" && isFinancialPortalEnabled() && <Link href="/admin">USOTA admin</Link>}
           </>
         ) : (
           <>
@@ -31,6 +33,7 @@ export function PortalHeader({ name, area, role }: PortalHeaderProps) {
             <Link href="/client/requests">My requests</Link>
             <Link href="/client/profile">Profile</Link>
             <Link href="/client/services">Services</Link>
+            {isFinancialPortalEnabled() && <Link href="/dashboard">USOTA account</Link>}
           </>
         )}
       </nav>

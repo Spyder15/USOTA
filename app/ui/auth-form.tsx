@@ -6,11 +6,13 @@ import { useRouter } from "next/navigation";
 type AuthFormProps = {
   mode: "login" | "register";
   returnTo: string;
+  referralCode?: string;
 };
 
 export function AuthForm({
   mode,
   returnTo,
+  referralCode,
 }: AuthFormProps) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -36,7 +38,12 @@ export function AuthForm({
         {
           method: "POST",
           credentials: "same-origin",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            ...(isRegister && !challenge && referralCode
+              ? { "x-usota-referral-code": referralCode }
+              : {}),
+          },
           body: JSON.stringify(
             challenge
               ? { code: String(formData.get("code") ?? "").trim() }
@@ -105,6 +112,9 @@ export function AuthForm({
 
   return (
     <form className="portal-form" onSubmit={submit}>
+      {!challenge && isRegister && (
+        referralCode && <p className="field-note">Referral code: {referralCode}</p>
+      )}
       {!challenge && isRegister && (
         <label>
           Full name

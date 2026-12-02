@@ -195,11 +195,15 @@ test("travel enquiry lifecycle, client privacy and operations audit", async ({
     await stalePage.getByLabel("Email address").fill("admin@usota.test");
     await stalePage.getByLabel("Password").fill(requiredEnv("DEV_ADMIN_PASSWORD"));
     await stalePage.getByRole("button", { name: "Sign in" }).click();
+    await expect(stalePage).toHaveURL(/\/(?:operations|mfa\/setup)$/);
+    await stalePage.goto("/operations");
     await expect(stalePage).toHaveURL(/\/mfa\/setup$/);
     await adminPage.goto("/login");
     await adminPage.getByLabel("Email address").fill("admin@usota.test");
     await adminPage.getByLabel("Password").fill(requiredEnv("DEV_ADMIN_PASSWORD"));
     await adminPage.getByRole("button", { name: "Sign in" }).click();
+    await expect(adminPage).toHaveURL(/\/(?:operations|mfa\/setup)$/);
+    await adminPage.goto("/operations");
     const adminMfa = await enrollStaff(adminPage, "admin@usota.test", requiredEnv("DEV_ADMIN_PASSWORD"));
     await stalePage.goto("/operations");
     await expect(stalePage).toHaveURL(/\/mfa\/verify$/);

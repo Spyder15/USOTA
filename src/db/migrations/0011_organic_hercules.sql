@@ -1,0 +1,8 @@
+ALTER TABLE "founding_applications" DROP CONSTRAINT "founding_application_status_valid";--> statement-breakpoint
+ALTER TABLE "founding_applications" ADD COLUMN "slot" integer;--> statement-breakpoint
+ALTER TABLE "founding_applications" ADD COLUMN "investment_account_id" text;--> statement-breakpoint
+ALTER TABLE "founding_applications" ADD CONSTRAINT "founding_applications_investment_account_id_investment_accounts_id_fk" FOREIGN KEY ("investment_account_id") REFERENCES "public"."investment_accounts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "founding_applications" ADD CONSTRAINT "founding_applications_slot_unique" UNIQUE("slot");--> statement-breakpoint
+ALTER TABLE "founding_applications" ADD CONSTRAINT "founding_applications_investment_account_id_unique" UNIQUE("investment_account_id");--> statement-breakpoint
+ALTER TABLE "founding_applications" ADD CONSTRAINT "founding_allocation_slot_valid" CHECK (("founding_applications"."status" = 'ALLOCATED' AND "founding_applications"."slot" IS NOT NULL AND "founding_applications"."slot" BETWEEN 1 AND 100 AND "founding_applications"."investment_account_id" IS NOT NULL) OR ("founding_applications"."status" <> 'ALLOCATED' AND "founding_applications"."slot" IS NULL AND "founding_applications"."investment_account_id" IS NULL));--> statement-breakpoint
+ALTER TABLE "founding_applications" ADD CONSTRAINT "founding_application_status_valid" CHECK ("founding_applications"."status" in ('REQUESTED', 'WITHDRAWN', 'REJECTED', 'ALLOCATED'));

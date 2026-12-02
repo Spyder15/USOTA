@@ -156,4 +156,45 @@ describe("double-entry posting validation", () => {
     expect(result.sourceMismatches).toHaveLength(1);
     expect(result.invalidInvestmentAccounts).toHaveLength(1);
   });
+
+  it("reconciles exact reversal postings and detects balanced but incorrect corrections", () => {
+    const transactions = [
+      { id: "original", idempotencyKey: "original", eventType: "MANUAL_ADJUSTMENT", sourceType: "manual_adjustment", sourceId: "ref" },
+      { id: "reversal", idempotencyKey: "reversal", eventType: "REVERSAL", sourceType: "ledger_transaction", sourceId: "original" },
+    ];
+    const original = [{ ...debit, transactionId: "original" }, { ...credit, transactionId: "original" }];
+    const make = (amount: string) => reconcileLedgerRows({
+      transactions,
+      postings: [
+        ...original,
+        { ...debit, direction: "CREDIT", amountBaseUnits: amount, transactionId: "reversal" },
+        { ...credit, direction: "DEBIT", amountBaseUnits: amount, transactionId: "reversal" },
+      ],
+      accounts: [], deposits: [], simulatedRequests: [], simulatedEvents: [], investmentAccounts: [],
+    });
+    expect(make("1250000").sourceMismatches).toEqual([]);
+    const incorrect = make("1000000");
+    expect(incorrect.unbalancedTransactions).toEqual([]);
+    expect(incorrect.sourceMismatches).toHaveLength(1);
+  });
+
+  it("flags duplicated reversal postings even when the reversal remains balanced", () => {
+    const transactions = [
+      { id: "original", idempotencyKey: "original", eventType: "MANUAL_ADJUSTMENT", sourceType: "manual_adjustment", sourceId: "ref" },
+      { id: "reversal", idempotencyKey: "reversal", eventType: "REVERSAL", sourceType: "ledger_transaction", sourceId: "original" },
+    ];
+    const reversalDebit = { ...credit, direction: "DEBIT" as const, transactionId: "reversal" };
+    const reversalCredit = { ...debit, direction: "CREDIT" as const, transactionId: "reversal" };
+    const result = reconcileLedgerRows({
+      transactions,
+      postings: [
+        { ...debit, transactionId: "original" }, { ...credit, transactionId: "original" },
+        reversalDebit, reversalCredit, reversalDebit, reversalCredit,
+      ],
+      accounts: [], deposits: [], simulatedRequests: [], simulatedEvents: [], investmentAccounts: [],
+    });
+    expect(result.unbalancedTransactions).toEqual([]);
+    expect(result.sourceMismatches).toHaveLength(1);
+    expect(result.sourceMismatches[0].transactionId).toBe("reversal");
+  });
 });

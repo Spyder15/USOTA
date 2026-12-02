@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   postVerifiedDepositAction,
   recordManualAdjustmentAction,
+  reverseManualAdjustmentAction,
 } from "@app/admin/ledger-actions";
 import { getAdminLedgerData } from "@/server/admin";
 import {
@@ -12,11 +13,14 @@ import {
   getLedgerReconciliation,
 } from "@/server/ledger";
 import { formatBaseUnits } from "@/lib/money";
+import { requireFinancialAdmin } from "@/lib/access";
+import { pageResult, parsePage } from "@/lib/pagination";
+import { Pagination } from "@app/ui/pagination";
 
 export const dynamic = "force-dynamic";
 
 type AdminLedgerPageProps = {
-  searchParams: Promise<{ notice?: string; error?: string }>;
+  searchParams: Promise<{ notice?: string; error?: string; pendingPage?: string; transactionsPage?: string; entriesPage?: string; auditPage?: string }>;
 };
 
 const notices: Record<string, string> = {
@@ -24,14 +28,19 @@ const notices: Record<string, string> = {
   "deposit-already-posted": "That deposit already has an idempotent ledger posting.",
   "adjustment-posted": "Manual adjustment was posted and audit logged.",
   "adjustment-duplicate": "That idempotency key has already been used; no duplicate was posted.",
+  "adjustment-reversed": "Manual adjustment reversed with a balanced, immutable correction.",
+  "reversal-duplicate": "That adjustment was already reversed; no duplicate was posted.",
 };
 
 const errors: Record<string, string> = {
   "invalid-deposit-posting": "Provide a valid deposit record, investment phase, and reason of at least 10 characters.",
   "ledger-writes-disabled": "Ledger writes are disabled. The request was not posted.",
   "deposit-not-verified": "Only deposits independently marked confirmed with complete evidence can be posted.",
+  "deposit-phase-conflict": "This deposit was already posted under a different contribution phase. No new posting was created.",
+  "contribution-out-of-range": "Crowdfunding contributions must be between 500 and 5,000 USDT. The deposit remains unposted for review.",
   "invalid-adjustment": "Provide two accounts, a positive integer base-unit amount, a reference, a reason, and a valid idempotency key.",
   "accounts-must-match": "Choose two distinct ledger accounts with the same token identity.",
+  "invalid-reversal": "Select a manual adjustment and provide a reason of at least 10 characters.",
 };
 
 function amountLabel(amount: string, decimals: number, asset: string) {
@@ -49,20 +58,29 @@ function safeAuditStatus(
 export default async function AdminLedgerPage({
   searchParams,
 }: AdminLedgerPageProps) {
+  await requireFinancialAdmin();
   const params = await searchParams;
+  const pages = {
+    pendingPage: parsePage(params.pendingPage), transactionsPage: parsePage(params.transactionsPage),
+    entriesPage: parsePage(params.entriesPage), auditPage: parsePage(params.auditPage),
+  };
   const [
-    { ledgerEntries, auditHistory },
-    transactions,
+    ledgerData,
+    transactionRows,
     accounts,
-    pendingDeposits,
+    pendingRows,
     reconciliation,
   ] = await Promise.all([
-    getAdminLedgerData(),
-    getAdminDoubleEntryLedger(),
+    getAdminLedgerData(pages.entriesPage, pages.auditPage),
+    getAdminDoubleEntryLedger(undefined, pages.transactionsPage),
     getAdminLedgerAccounts(),
-    getConfirmedDepositsPendingLedger(),
+    getConfirmedDepositsPendingLedger(pages.pendingPage),
     getLedgerReconciliation(),
   ]);
+  const pendingPage = pageResult(pendingRows), transactionPage = pageResult(transactionRows);
+  const entryPage = pageResult(ledgerData.ledgerEntries), auditPage = pageResult(ledgerData.auditHistory);
+  const pendingDeposits = pendingPage.items, transactions = transactionPage.items;
+  const ledgerEntries = entryPage.items, auditHistory = auditPage.items;
   const writesEnabled = areFinancialLedgerWritesEnabled();
 
   return (
@@ -137,7 +155,7 @@ export default async function AdminLedgerPage({
         </div>
         {!writesEnabled && (
           <p className="pending-rule-note">
-            Posting is disabled by FINANCIAL_LEDGER_WRITES_ENABLED. No real-money
+            Posting requires an enabled ledger and an integrated verification provider. No real-money
             transaction processing is active.
           </p>
         )}
@@ -200,6 +218,7 @@ export default async function AdminLedgerPage({
         )}
       </section>
 
+      <Pagination path="/admin/ledger" name="pendingPage" page={pages.pendingPage} pages={pages} hasNextPage={pendingPage.hasNextPage} label="verified-deposits-title" title="Pending deposits" />
       <section aria-labelledby="double-entry-title" className="portal-section">
         <div className="portal-section-heading">
           <h2 id="double-entry-title">Canonical double-entry transactions</h2>
@@ -213,7 +232,7 @@ export default async function AdminLedgerPage({
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Date / event</th><th>Reason / source</th><th>Postings</th><th>Status</th></tr>
+                <tr><th>Date / event</th><th>Reason / source</th><th>Postings</th><th>Status</th><th>Correction</th></tr>
               </thead>
               <tbody>
                 {transactions.map((transaction) => (
@@ -237,6 +256,15 @@ export default async function AdminLedgerPage({
                       ))}
                     </td>
                     <td><span className="state-pill">{transaction.status}</span></td>
+                    <td>
+                      {transaction.eventType === "MANUAL_ADJUSTMENT" && (
+                        <form action={reverseManualAdjustmentAction} className="review-form">
+                          <input name="transactionId" type="hidden" value={transaction.id} />
+                          <label>Reason <input disabled={!writesEnabled} name="reason" minLength={10} maxLength={500} required /></label>
+                          <button className="small-button" disabled={!writesEnabled} type="submit">Reverse adjustment</button>
+                        </form>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -245,6 +273,7 @@ export default async function AdminLedgerPage({
         )}
       </section>
 
+      <Pagination path="/admin/ledger" name="transactionsPage" page={pages.transactionsPage} pages={pages} hasNextPage={transactionPage.hasNextPage} label="double-entry-title" title="Ledger transactions" />
       <section aria-labelledby="manual-adjustment-title" className="portal-section">
         <div className="portal-section-heading">
           <h2 id="manual-adjustment-title">Manual adjustment</h2>
@@ -332,6 +361,7 @@ export default async function AdminLedgerPage({
         )}
       </section>
 
+      <Pagination path="/admin/ledger" name="entriesPage" page={pages.entriesPage} pages={pages} hasNextPage={entryPage.hasNextPage} label="legacy-ledger-title" title="Legacy ledger entries" />
       <section aria-labelledby="audit-history-title" className="portal-section">
         <div className="portal-section-heading">
           <h2 id="audit-history-title">Audit history</h2>
@@ -365,6 +395,7 @@ export default async function AdminLedgerPage({
           </div>
         )}
       </section>
+      <Pagination path="/admin/ledger" name="auditPage" page={pages.auditPage} pages={pages} hasNextPage={auditPage.hasNextPage} label="audit-history-title" title="Audit history" />
     </main>
   );
 }

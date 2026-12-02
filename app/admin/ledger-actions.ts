@@ -2,13 +2,15 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { requireAdmin } from "@/lib/access";
+import { requireFinancialAdmin } from "@/lib/access";
+import { enforceActionRateLimit } from "@/lib/enforce-action-rate-limit";
 import { canPostFinancialLedger } from "@/lib/authorization";
 import {
   decideBusinessRuleVersion,
   postConfirmedDeposit,
   proposeBusinessRuleVersion,
   recordManualAdjustment,
+  reverseManualAdjustment,
 } from "@/server/ledger";
 
 const depositPostingSchema = z.object({
@@ -24,6 +26,11 @@ const adjustmentSchema = z.object({
   reference: z.string().trim().min(3).max(200),
   reason: z.string().trim().min(10).max(500),
   idempotencyKey: z.string().uuid(),
+});
+
+const reversalSchema = z.object({
+  transactionId: z.string().uuid(),
+  reason: z.string().trim().min(10).max(500),
 });
 
 const ruleProposalSchema = z.object({
@@ -50,7 +57,7 @@ function formString(formData: FormData, key: string) {
 }
 
 export async function postVerifiedDepositAction(formData: FormData) {
-  const actor = await requireAdmin();
+  const actor = await requireFinancialAdmin();
   if (!canPostFinancialLedger(actor.user.role)) {
     redirect("/forbidden");
   }
@@ -85,12 +92,19 @@ export async function postVerifiedDepositAction(formData: FormData) {
     ) {
       redirect("/admin/ledger?error=deposit-not-verified");
     }
+    if (error instanceof Error && error.message === "Crowdfunding contribution must be 500 to 5000 USDT.") {
+      redirect("/admin/ledger?error=contribution-out-of-range");
+    }
+    if (error instanceof Error && error.message === "Deposit already posted for a different phase.") {
+      redirect("/admin/ledger?error=deposit-phase-conflict");
+    }
+    if (error instanceof Error && error.message === "Active administrator required.") redirect("/forbidden");
     throw error;
   }
 }
 
 export async function recordManualAdjustmentAction(formData: FormData) {
-  const actor = await requireAdmin();
+  const actor = await requireFinancialAdmin();
   if (!canPostFinancialLedger(actor.user.role)) {
     redirect("/forbidden");
   }
@@ -129,8 +143,32 @@ export async function recordManualAdjustmentAction(formData: FormData) {
   }
 }
 
+export async function reverseManualAdjustmentAction(formData: FormData) {
+  const actor = await requireFinancialAdmin();
+  if (!canPostFinancialLedger(actor.user.role)) redirect("/forbidden");
+  await enforceActionRateLimit(actor.user.id, "operations");
+  const parsed = reversalSchema.safeParse({
+    transactionId: formString(formData, "transactionId"),
+    reason: formString(formData, "reason"),
+  });
+  if (!parsed.success) redirect("/admin/ledger?error=invalid-reversal");
+  let result;
+  try {
+    result = await reverseManualAdjustment({ ...parsed.data, actorUserId: actor.user.id });
+  } catch (error) {
+    if (error instanceof Error && error.message === "Financial ledger writes are disabled.") {
+      redirect("/admin/ledger?error=ledger-writes-disabled");
+    }
+    if (error instanceof Error && error.message === "Only manual adjustments can be reversed.") {
+      redirect("/admin/ledger?error=invalid-reversal");
+    }
+    throw error;
+  }
+  redirect(`/admin/ledger?notice=${result.result === "REVERSED" ? "adjustment-reversed" : "reversal-duplicate"}`);
+}
+
 export async function proposeBusinessRuleAction(formData: FormData) {
-  const actor = await requireAdmin();
+  const actor = await requireFinancialAdmin();
   const parsed = ruleProposalSchema.safeParse({
     ruleId: formString(formData, "ruleId"),
     value: formString(formData, "value"),
@@ -159,7 +197,7 @@ export async function proposeBusinessRuleAction(formData: FormData) {
 }
 
 export async function decideBusinessRuleAction(formData: FormData) {
-  const actor = await requireAdmin();
+  const actor = await requireFinancialAdmin();
   const parsed = ruleDecisionSchema.safeParse({
     versionId: formString(formData, "versionId"),
     decision: formString(formData, "decision"),

@@ -83,6 +83,7 @@ export function reconcileLedgerRows(input: LedgerReconciliationInput) {
   }
   const accountsById = new Map(input.accounts.map((account) => [account.id, account]));
   const depositsById = new Map(input.deposits.map((deposit) => [deposit.id, deposit]));
+  const transactionsById = new Map(input.transactions.map((transaction) => [transaction.id, transaction]));
 
   const unbalancedTransactions = input.transactions.flatMap((transaction) => {
     const rows = postingsByTransaction.get(transaction.id) ?? [];
@@ -99,6 +100,33 @@ export function reconcileLedgerRows(input: LedgerReconciliationInput) {
   });
 
   const sourceMismatches = input.transactions.flatMap((transaction) => {
+    if (transaction.eventType === "REVERSAL") {
+      const original = transaction.sourceType === "ledger_transaction" && transaction.sourceId
+        ? transactionsById.get(transaction.sourceId)
+        : undefined;
+      const key = (posting: LedgerPostingDraft, reverse: boolean) => JSON.stringify([
+        posting.accountId,
+        reverse ? (posting.direction === "DEBIT" ? "CREDIT" : "DEBIT") : posting.direction,
+        posting.amountBaseUnits,
+        posting.assetCode,
+        posting.tokenDecimals,
+        posting.network,
+        posting.tokenContract,
+      ]);
+      const originalPostings = original ? postingsByTransaction.get(original.id) ?? [] : [];
+      const reversalPostings = postingsByTransaction.get(transaction.id) ?? [];
+      const expected = originalPostings.map((posting) => key(posting, true)).sort();
+      const actual = reversalPostings.map((posting) => key(posting, false)).sort();
+      if (original?.eventType !== "MANUAL_ADJUSTMENT" || expected.length < 2 ||
+          expected.length !== actual.length || expected.some((value, index) => value !== actual[index])) {
+        return [{
+          transactionId: transaction.id,
+          sourceId: transaction.sourceId,
+          reason: "Reversal does not exactly invert a manual adjustment.",
+        }];
+      }
+      return [];
+    }
     if (transaction.eventType === "SIMULATED_DEPOSIT") {
       const request =
         transaction.sourceType === "simulated_deposit_request" && transaction.sourceId

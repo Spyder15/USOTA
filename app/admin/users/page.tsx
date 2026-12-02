@@ -1,5 +1,8 @@
 import { setUserAccountStatus } from "@app/admin/actions";
 import { getAdminUsers } from "@/server/admin";
+import { requireFinancialAdmin } from "@/lib/access";
+import { pageResult, parsePage } from "@/lib/pagination";
+import { Pagination } from "@app/ui/pagination";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +11,7 @@ type AdminUsersPageProps = {
     q?: string;
     updated?: string;
     error?: string;
+    page?: string;
   }>;
 };
 
@@ -36,15 +40,19 @@ function ActionNotice({
 export default async function AdminUsersPage({
   searchParams,
 }: AdminUsersPageProps) {
+  await requireFinancialAdmin();
   const params = await searchParams;
-  const users = await getAdminUsers(params.q ?? "");
+  const page = parsePage(params.page);
+  const search = (params.q ?? "").trim().slice(0, 100);
+  const userPage = pageResult(await getAdminUsers(search, page));
+  const users = userPage.items;
 
   return (
     <main className="portal-main">
       <div className="portal-page-heading">
         <div>
           <span className="section-kicker">Administration</span>
-          <h1>User management</h1>
+          <h1 id="admin-users-title">User management</h1>
           <p>Only standard-user account status can be changed here; admin roles are protected.</p>
         </div>
       </div>
@@ -77,6 +85,8 @@ export default async function AdminUsersPage({
                     {user.role === "user" ? (
                       <form action={setUserAccountStatus} className="inline-action">
                         <input name="userId" type="hidden" value={user.id} />
+                        <input name="page" type="hidden" value={page} />
+                        <input name="q" type="hidden" value={search} />
                         <input
                           name="status"
                           type="hidden"
@@ -96,6 +106,7 @@ export default async function AdminUsersPage({
           </table>
         </div>
       )}
+      <Pagination path="/admin/users" name="page" page={page} hasNextPage={userPage.hasNextPage} label="admin-users-title" title="Users" query={{ q: search }} />
     </main>
   );
 }

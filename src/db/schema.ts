@@ -299,6 +299,16 @@ export const kycSubmissions = pgTable(
   ],
 );
 
+export const kycIdentityDetails = pgTable(
+  "kyc_identity_details",
+  {
+    submissionId: text("submission_id").primaryKey()
+      .references(() => kycSubmissions.id, { onDelete: "cascade" }),
+    encryptedDetails: text("encrypted_details").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
 export const kycDocuments = pgTable(
   "kyc_documents",
   {
@@ -400,6 +410,97 @@ export const withdrawalRecords = pgTable(
     index("withdrawal_status_created_idx").on(table.status, table.createdAt),
   ],
 );
+
+export const foundingApplications = pgTable(
+  "founding_applications",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: "restrict" }),
+    status: text("status").notNull().default("REQUESTED"),
+    slot: integer("slot").unique(),
+    investmentAccountId: text("investment_account_id")
+      .unique()
+      .references((): AnyPgColumn => investmentAccounts.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("founding_application_status_valid", sql`${table.status} in ('REQUESTED', 'WITHDRAWN', 'REJECTED', 'ALLOCATED')`),
+    check("founding_allocation_slot_valid", sql`(${table.status} = 'ALLOCATED' AND ${table.slot} IS NOT NULL AND ${table.slot} BETWEEN 1 AND 100 AND ${table.investmentAccountId} IS NOT NULL) OR (${table.status} <> 'ALLOCATED' AND ${table.slot} IS NULL AND ${table.investmentAccountId} IS NULL)`),
+    index("founding_application_status_created_idx").on(table.status, table.createdAt),
+  ],
+);
+
+export const retopupRequests = pgTable(
+  "retopup_requests",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    requestedBaseUnits: numeric("requested_base_units", { precision: 78, scale: 0 }).notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("retopup_request_amount_positive", sql`${table.requestedBaseUnits} > 0`),
+    uniqueIndex("retopup_request_user_key_unique").on(table.userId, table.idempotencyKey),
+    index("retopup_request_user_created_idx").on(table.userId, table.createdAt),
+  ],
+);
+
+export const retopupRequestEvents = pgTable(
+  "retopup_request_events",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").notNull().references(() => retopupRequests.id, { onDelete: "restrict" }),
+    eventType: text("event_type").notNull(),
+    actorUserId: text("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("retopup_event_type_valid", sql`${table.eventType} in ('REVIEW_STARTED', 'WITHDRAWN')`),
+    uniqueIndex("retopup_event_once").on(table.requestId, table.eventType),
+  ],
+);
+
+export const monthlyRoiClosings = pgTable("monthly_roi_closings", {
+  id: text("id").primaryKey(),
+  period: text("period").notNull().unique(),
+  inputKind: text("input_kind").notNull(),
+  valueScaled: numeric("value_scaled", { precision: 78, scale: 0 }).notNull(),
+  reason: text("reason").notNull(),
+  createdBy: text("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check("monthly_roi_period_valid", sql`${table.period} ~ '^[1-9][0-9]{3}-(0[1-9]|1[0-2])$'`),
+  check("monthly_roi_kind_valid", sql`${table.inputKind} in ('PERCENT', 'USDT_AMOUNT')`),
+  check("monthly_roi_reason_valid", sql`length(${table.reason}) between 10 and 500`),
+]);
+
+export const monthlyRoiEvents = pgTable("monthly_roi_events", {
+  id: text("id").primaryKey(),
+  closingId: text("closing_id").notNull().references(() => monthlyRoiClosings.id, { onDelete: "restrict" }),
+  revision: integer("revision").notNull(),
+  eventType: text("event_type").notNull(),
+  inputKind: text("input_kind").notNull(),
+  valueScaled: numeric("value_scaled", { precision: 78, scale: 0 }).notNull(),
+  reason: text("reason").notNull(),
+  actorUserId: text("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check("monthly_roi_event_type_valid", sql`${table.eventType} in ('REVISED', 'FINALIZED', 'CORRECTED')`),
+  check("monthly_roi_event_kind_valid", sql`${table.inputKind} in ('PERCENT', 'USDT_AMOUNT')`),
+  check("monthly_roi_event_reason_valid", sql`length(${table.reason}) between 10 and 500`),
+  check("monthly_roi_event_revision_positive", sql`${table.revision} > 0`),
+  uniqueIndex("monthly_roi_event_revision_unique").on(table.closingId, table.revision),
+  uniqueIndex("monthly_roi_finalized_once").on(table.closingId).where(sql`${table.eventType} = 'FINALIZED'`),
+]);
 
 export const financialLedgerEntries = pgTable(
   "financial_ledger_entries",
@@ -715,6 +816,21 @@ export const investmentAccountEvents = pgTable(
   ],
 );
 
+export const foundingAllocationContributions = pgTable(
+  "founding_allocation_contributions",
+  {
+    id: text("id").primaryKey(),
+    applicationId: text("application_id").notNull()
+      .references(() => foundingApplications.id, { onDelete: "restrict" }),
+    investmentAccountId: text("investment_account_id").notNull().unique()
+      .references(() => investmentAccounts.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("founding_allocation_contributions_application_idx").on(table.applicationId),
+  ],
+);
+
 export const binaryPlacements = pgTable(
   "binary_placements",
   {
@@ -979,9 +1095,15 @@ export const schema = {
   rateLimit,
   twoFactor,
   kycSubmissions,
+  kycIdentityDetails,
   kycDocuments,
   depositRecords,
   withdrawalRecords,
+  foundingApplications,
+  retopupRequests,
+  retopupRequestEvents,
+  monthlyRoiClosings,
+  monthlyRoiEvents,
   financialLedgerEntries,
   ledgerAccounts,
   ledgerTransactions,
@@ -991,6 +1113,7 @@ export const schema = {
   ledgerPostings,
   investmentAccounts,
   investmentAccountEvents,
+  foundingAllocationContributions,
   binaryPlacements,
   binaryTreeSettings,
   businessRules,

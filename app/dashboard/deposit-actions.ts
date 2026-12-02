@@ -2,7 +2,8 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { requireUser } from "@/lib/access";
+import { requireFinancialUser } from "@/lib/access";
+import { parseCursor } from "@/lib/pagination";
 import { parseSimulationAmount } from "@/lib/deposit-simulation";
 import {
   cancelMemberDepositRequest,
@@ -18,8 +19,19 @@ function formString(formData: FormData, key: string) {
   return typeof entry === "string" ? entry : "";
 }
 
+function cancellationLocation(formData: FormData, result: string) {
+  const params = new URLSearchParams({ error: result });
+  const cursor = formString(formData, "requestsCursor");
+  if (parseCursor(cursor)) {
+    params.set("requestsCursor", cursor);
+    const direction = formString(formData, "requestsDirection");
+    if (direction === "next" || direction === "previous") params.set("requestsDirection", direction);
+  }
+  return `/dashboard/deposits?${params.toString()}`;
+}
+
 export async function createDepositRequestAction(formData: FormData) {
-  const session = await requireUser();
+  const session = await requireFinancialUser();
   const parsed = requestSchema.safeParse({
     amount: formString(formData, "amount"),
   });
@@ -50,18 +62,24 @@ export async function createDepositRequestAction(formData: FormData) {
 }
 
 export async function cancelDepositRequestAction(formData: FormData) {
-  const session = await requireUser();
+  const session = await requireFinancialUser();
   const requestId = z.string().uuid().safeParse(formString(formData, "requestId"));
   if (!requestId.success) {
-    redirect("/dashboard/deposits?error=invalid-request");
+    redirect(cancellationLocation(formData, "invalid-request"));
   }
   const result = await cancelMemberDepositRequest({
     requestId: requestId.data,
     userId: session.user.id,
   });
-  redirect(
-    result === "CANCELLED"
-      ? "/dashboard/deposits?notice=request-cancelled"
-      : `/dashboard/deposits?error=${result === "NOT_FOUND" ? "request-not-found" : "not-cancellable"}`,
-  );
+  if (result === "CANCELLED") {
+    const params = new URLSearchParams({ notice: "request-cancelled" });
+    const cursor = formString(formData, "requestsCursor");
+    if (parseCursor(cursor)) {
+      params.set("requestsCursor", cursor);
+      const direction = formString(formData, "requestsDirection");
+      if (direction === "next" || direction === "previous") params.set("requestsDirection", direction);
+    }
+    redirect(`/dashboard/deposits?${params.toString()}`);
+  }
+  redirect(cancellationLocation(formData, result === "NOT_FOUND" ? "request-not-found" : "not-cancellable"));
 }

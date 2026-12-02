@@ -46,4 +46,14 @@ describe("ledger summaries", () => {
         ?.principalBaseUnits,
     ).toBe(500_000n);
   });
+
+  it("keeps missing token identity distinct from literal network names", () => {
+    const summary = summarizeLedger([
+      entry({ entryType: "RETURN", status: "PENDING", amountBaseUnits: "10", network: null }),
+      entry({ entryType: "RETURN", status: "PENDING", amountBaseUnits: "20", network: "pending" }),
+    ]);
+    expect(summary).toHaveLength(2);
+    expect(summary.find((item) => item.network === null)?.pendingReturnsBaseUnits).toBe(10n);
+    expect(summary.find((item) => item.network === "pending")?.pendingReturnsBaseUnits).toBe(20n);
+  });
 });

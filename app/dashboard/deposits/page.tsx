@@ -2,8 +2,14 @@ import {
   cancelDepositRequestAction,
   createDepositRequestAction,
 } from "@app/dashboard/deposit-actions";
-import { requireUser } from "@/lib/access";
+import { requireFinancialUser } from "@/lib/access";
+import Link from "next/link";
 import { formatBaseUnits } from "@/lib/money";
+import { depositRecordStatusLabel } from "@/lib/deposit-records";
+import { getMemberDepositRecords } from "@/server/deposit-records";
+import { pageResult, parsePage } from "@/lib/pagination";
+import { Pagination } from "@app/ui/pagination";
+import { CursorPagination } from "@app/ui/cursor-pagination";
 import {
   getMemberDepositRequests,
   isSimulatedDepositWorkflowAvailable,
@@ -12,7 +18,10 @@ import {
 export const dynamic = "force-dynamic";
 
 type DepositPageProps = {
-  searchParams: Promise<{ notice?: string; error?: string }>;
+  searchParams: Promise<{
+    notice?: string; error?: string; depositsPage?: string;
+    requestsCursor?: string; requestsDirection?: string;
+  }>;
 };
 
 const notices: Record<string, string> = {
@@ -40,21 +49,27 @@ const statusLabel: Record<string, string> = {
 export default async function MemberDepositsPage({
   searchParams,
 }: DepositPageProps) {
-  const [session, params] = await Promise.all([requireUser(), searchParams]);
-  const [requests, simulationAvailable] = await Promise.all([
-    getMemberDepositRequests(session.user.id),
+  const [session, params] = await Promise.all([requireFinancialUser(), searchParams]);
+  const page = parsePage(params.depositsPage);
+  const requestsDirection = params.requestsDirection === "previous" ? "previous" : "next";
+  const [requestPage, simulationAvailable, recordRows] = await Promise.all([
+    getMemberDepositRequests(session.user.id, params.requestsCursor, requestsDirection),
     Promise.resolve(isSimulatedDepositWorkflowAvailable()),
+    getMemberDepositRecords(session.user.id, undefined, page),
   ]);
+  const recordPage = pageResult(recordRows);
+  const records = recordPage.items;
+  const requests = requestPage.items;
 
   return (
     <main className="portal-main">
       <div className="portal-page-heading">
         <div>
-          <span className="section-kicker">Member area · simulation only</span>
+          <span className="section-kicker">Member area</span>
           <h1>Deposit requests</h1>
           <p>
-            This workflow creates synthetic records only. No real network,
-            token contract, wallet address, or payment is configured.
+            Live contribution intake and deposit verification are unavailable.
+            No payment address or instructions are provided.
           </p>
         </div>
       </div>
@@ -68,6 +83,21 @@ export default async function MemberDepositsPage({
           {errors[params.error] ?? "The request could not be completed."}
         </p>
       )}
+
+      <section aria-labelledby="recorded-deposits-title" className="portal-section">
+        <div className="portal-section-heading"><h2 id="recorded-deposits-title">Recorded deposit status</h2></div>
+        <p>Submitted or reviewed records do not establish payment. Provider verification and real-money intake are unavailable.</p>
+        {records.length === 0 ? <div className="empty-state"><strong>No deposit records on this page</strong><span>Requests for founding consideration and re-top-up interest do not create deposits.</span></div> :
+          <div className="table-wrap"><table><thead><tr><th>Recorded (UTC)</th><th>Amount</th><th>Network / reference</th><th>Record status</th><th>Contribution ledger</th></tr></thead>
+            <tbody>{records.map((record) => <tr key={record.id}>
+              <td>{record.createdAt.toISOString()}</td>
+              <td>{record.tokenDecimals === null ? "Token decimals unavailable" : `${formatBaseUnits(record.amountBaseUnits, record.tokenDecimals)} ${record.assetCode}`}</td>
+              <td>{record.network ?? "Not configured"}<br /><span className="mono-cell">{record.transactionHash ?? "No reference"}</span></td>
+              <td>{depositRecordStatusLabel(record.status)}</td>
+              <td>{record.ledgerTransactionId ? `Posted · ${record.phase ?? "phase unavailable"}` : "Not posted"}</td>
+            </tr>)}</tbody></table><p className="muted-note"><Link href="/dashboard/investments">View contribution history</Link>.</p></div>}
+        <Pagination path="/dashboard/deposits" name="depositsPage" page={page} hasNextPage={recordPage.hasNextPage} label="recorded-deposits-title" title="Recorded deposits" />
+      </section>
 
       <section aria-labelledby="create-deposit-title" className="portal-section">
         <div className="portal-section-heading">
@@ -130,7 +160,7 @@ export default async function MemberDepositsPage({
         </div>
         {requests.length === 0 ? (
           <div className="empty-state">
-            <strong>No deposit requests</strong>
+            <strong>{params.requestsCursor ? "No deposit requests on this page" : "No deposit requests"}</strong>
             <span>Requests and all test events will be labelled simulation-only.</span>
           </div>
         ) : (
@@ -166,6 +196,8 @@ export default async function MemberDepositsPage({
                       request.status === "PENDING_VERIFICATION" ? (
                         <form action={cancelDepositRequestAction} className="inline-action">
                           <input name="requestId" type="hidden" value={request.id} />
+                          {params.requestsCursor && <input name="requestsCursor" type="hidden" value={params.requestsCursor} />}
+                          <input name="requestsDirection" type="hidden" value={requestsDirection} />
                           <button className="small-button small-button-muted" type="submit">
                             Cancel request
                           </button>
@@ -178,6 +210,17 @@ export default async function MemberDepositsPage({
             </table>
           </div>
         )}
+        <CursorPagination
+          path="/dashboard/deposits"
+          cursorName="requestsCursor"
+          cursor={params.requestsCursor}
+          directionName="requestsDirection"
+          direction={requestsDirection}
+          previousCursor={requestPage.previousCursor}
+          nextCursor={requestPage.nextCursor}
+          query={page > 1 ? { depositsPage: String(page) } : {}}
+          title="Simulation deposit requests"
+        />
       </section>
 
       {requests.map((request) => (

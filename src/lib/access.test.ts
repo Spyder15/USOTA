@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APIError } from "better-auth/api";
 
 const { getSession } = vi.hoisted(() => ({ getSession: vi.fn() }));
@@ -13,11 +13,59 @@ vi.mock("@/lib/auth", () => ({
   getAuth: () => ({ api: { getSession } }),
 }));
 
-import { requireAdmin, requireOperationsUser, requireUser } from "./access";
+import {
+  requireAdmin,
+  requireFinancialAdmin,
+  requireFinancialUser,
+  requireOperationsUser,
+  requireUser,
+} from "./access";
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("suspended account access", () => {
   beforeEach(() => {
     getSession.mockReset();
+  });
+
+  describe("financial portal access", () => {
+    beforeEach(() => getSession.mockReset());
+
+    it.each([
+      [requireFinancialUser, "/client"],
+      [requireFinancialAdmin, "/operations"],
+    ] as const)("redirects when the portal is disabled before looking up a session", async (guard, path) => {
+      vi.stubEnv("USOTA_FINANCIAL_PORTAL_ENABLED", "");
+      await expect(guard()).rejects.toThrow(`redirect:${path}`);
+      expect(getSession).not.toHaveBeenCalled();
+    });
+
+    it("requires authentication and an active account for member pages", async () => {
+      vi.stubEnv("USOTA_FINANCIAL_PORTAL_ENABLED", "true");
+      getSession.mockResolvedValue(null);
+      await expect(requireFinancialUser()).rejects.toThrow("redirect:/login");
+      getSession.mockResolvedValue({ user: { accountStatus: "SUSPENDED" } });
+      await expect(requireFinancialUser()).rejects.toThrow("redirect:/account-suspended");
+      const session = { user: { accountStatus: "ACTIVE", role: "user" } };
+      getSession.mockResolvedValue(session);
+      await expect(requireFinancialUser()).resolves.toBe(session);
+    });
+
+    it("requires an admin role and verified MFA for financial administration", async () => {
+      vi.stubEnv("USOTA_FINANCIAL_PORTAL_ENABLED", "true");
+      const session = {
+        user: { accountStatus: "ACTIVE", role: "user", twoFactorEnabled: false },
+        session: { mfaVerified: false },
+      };
+      getSession.mockResolvedValue(session);
+      await expect(requireFinancialAdmin()).rejects.toThrow("redirect:/forbidden");
+      session.user.role = "admin";
+      await expect(requireFinancialAdmin()).rejects.toThrow("redirect:/mfa/setup");
+      session.user.twoFactorEnabled = true;
+      await expect(requireFinancialAdmin()).rejects.toThrow("redirect:/mfa/verify");
+      session.session.mfaVerified = true;
+      await expect(requireFinancialAdmin()).resolves.toBe(session);
+    });
   });
 
   it.each([requireUser, requireAdmin, requireOperationsUser])(

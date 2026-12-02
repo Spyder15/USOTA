@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, or, type SQL } from "drizzle-orm";
 import { getDb, type AppDatabase } from "@/db";
 import {
   auditLogs,
@@ -24,6 +24,7 @@ import {
 } from "@/lib/deposit-simulation";
 import { assertBalancedPostings } from "@/lib/ledger";
 import { getSimulatedDepositProvider } from "./simulated-deposit-provider";
+import { cursorPageResult, PAGE_SIZE, parseCursor, type CursorDirection } from "@/lib/pagination";
 
 type DatabaseTransaction = Parameters<
   Parameters<AppDatabase["transaction"]>[0]
@@ -170,36 +171,60 @@ export async function cancelMemberDepositRequest(input: {
   });
 }
 
-export async function getMemberDepositRequests(userId: string) {
-  const db = getDb();
-  const requests = await db
+export async function getMemberDepositRequests(
+  userId: string,
+  cursorValue?: unknown,
+  direction: CursorDirection = "next",
+  database: AppDatabase = getDb(),
+) {
+  const cursor = parseCursor(cursorValue);
+  const filters = [eq(depositRequests.userId, userId)];
+  if (cursor) filters.push(or(
+    direction === "next"
+      ? lt(depositRequests.createdAt, cursor.createdAt)
+      : gt(depositRequests.createdAt, cursor.createdAt),
+    and(
+      eq(depositRequests.createdAt, cursor.createdAt),
+      direction === "next"
+        ? lt(depositRequests.id, cursor.id)
+        : gt(depositRequests.id, cursor.id),
+    ),
+  )!);
+  const fetched = await database
     .select()
     .from(depositRequests)
-    .where(eq(depositRequests.userId, userId))
-    .orderBy(desc(depositRequests.createdAt));
+    .where(and(...filters))
+    .orderBy(
+      direction === "previous" ? asc(depositRequests.createdAt) : desc(depositRequests.createdAt),
+      direction === "previous" ? asc(depositRequests.id) : desc(depositRequests.id),
+    )
+    .limit(PAGE_SIZE + 1);
+  const page = cursorPageResult(fetched, direction, Boolean(cursor));
+  const requests = page.items;
   if (requests.length === 0) {
-    return [];
+    return { ...page, items: [] };
   }
   const requestIds = requests.map((request) => request.id);
   const [events, verificationEvents] = await Promise.all([
-    db
+    database
       .select()
       .from(depositRequestEvents)
       .where(inArray(depositRequestEvents.depositRequestId, requestIds))
       .orderBy(desc(depositRequestEvents.createdAt)),
-    db
+    database
       .select()
       .from(simulatedDepositEvents)
       .where(inArray(simulatedDepositEvents.depositRequestId, requestIds))
       .orderBy(desc(simulatedDepositEvents.createdAt)),
   ]);
-  return requests.map((request) => ({
+  const items = requests.map((request) => ({
     ...request,
     events: events.filter((event) => event.depositRequestId === request.id),
     verificationEvents: verificationEvents.filter(
       (event) => event.depositRequestId === request.id,
     ),
   }));
+  return { ...page, items };
 }
 
 async function queueRequestForSimulation(requestId: string, actorUserId: string) {
@@ -570,8 +595,24 @@ export async function reviewExceptionalDepositRequest(input: {
   });
 }
 
-export async function getAdminDepositRequests() {
-  const db = getDb();
+export async function getAdminDepositRequests(
+  cursorValue?: unknown,
+  direction: CursorDirection = "next",
+  db: AppDatabase = getDb(),
+) {
+  const cursor = parseCursor(cursorValue);
+  const filters: SQL[] = [];
+  if (cursor) filters.push(or(
+    direction === "next"
+      ? lt(depositRequests.createdAt, cursor.createdAt)
+      : gt(depositRequests.createdAt, cursor.createdAt),
+    and(
+      eq(depositRequests.createdAt, cursor.createdAt),
+      direction === "next"
+        ? lt(depositRequests.id, cursor.id)
+        : gt(depositRequests.id, cursor.id),
+    ),
+  )!);
   const requests = await db
     .select({
       id: depositRequests.id,
@@ -589,12 +630,18 @@ export async function getAdminDepositRequests() {
     })
     .from(depositRequests)
     .innerJoin(users, eq(depositRequests.userId, users.id))
-    .orderBy(desc(depositRequests.createdAt))
-    .limit(100);
-  if (requests.length === 0) {
-    return [];
+    .where(filters.length ? and(...filters) : undefined)
+    .orderBy(
+      direction === "previous" ? asc(depositRequests.createdAt) : desc(depositRequests.createdAt),
+      direction === "previous" ? asc(depositRequests.id) : desc(depositRequests.id),
+    )
+    .limit(PAGE_SIZE + 1);
+  const page = cursorPageResult(requests, direction, Boolean(cursor));
+  const visibleRequests = page.items;
+  if (visibleRequests.length === 0) {
+    return { ...page, items: [] };
   }
-  const requestIds = requests.map((request) => request.id);
+  const requestIds = visibleRequests.map((request) => request.id);
   const [events, verificationEvents] = await Promise.all([
     db
       .select()
@@ -607,11 +654,12 @@ export async function getAdminDepositRequests() {
       .where(inArray(simulatedDepositEvents.depositRequestId, requestIds))
       .orderBy(desc(simulatedDepositEvents.createdAt)),
   ]);
-  return requests.map((request) => ({
+  const items = visibleRequests.map((request) => ({
     ...request,
     events: events.filter((event) => event.depositRequestId === request.id),
     verificationEvents: verificationEvents.filter(
       (event) => event.depositRequestId === request.id,
     ),
   }));
+  return { ...page, items };
 }
